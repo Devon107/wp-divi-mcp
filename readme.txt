@@ -2,7 +2,7 @@
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.2.0
+Stable tag: 0.3.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,14 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 4. Add the URL to Claude as a custom connector, or use "Download for Claude Desktop" to install a Claude Desktop extension for that connection. The extension runs on your computer, so it also works on hosts that block Anthropic's cloud connector (such as WP Engine).
 
 == Changelog ==
+
+= 0.3.0 =
+* New: publication dates. `update_post` and `create_post` accept `date` with any status: a past date backdates, a future date with publish schedules the post.
+* New: multilingual content on sites with Polylang or WPML. `i18n_status`, `i18n_get_translations`, `i18n_set_language`, `i18n_link_translation`, `i18n_extract` and `i18n_create_translation` create a linked translation with the same Divi design and only the texts changed. Links, global modules (the Theme Builder footer included), categories, the featured image, Yoast fields and JSON-LD schema are carried over to the target language. Scripts and styles in code modules are protected.
+* New: Yoast SEO tools `seo_get` and `seo_update` read and set the SEO title and meta description.
+* New: `edit_post_content` replaces exact snippets of any post, Divi pages included, without resending the whole page. It backs up the content first.
+* New: `divi_get_reference` reads the Divi guide, the layout schema and the module references for clients that cannot read MCP resources.
+* Improved: much lower token use. `create_post` and `update_post` no longer echo the whole content unless `include_content` is true. Tool definitions shrank from about 310 KB to 43 KB, because the layout schema is now read on demand.
 
 = 0.2.0 =
 * New: "Download for Claude Desktop" in the new-connection box. It installs a Claude Desktop extension (.mcpb) for that connection, which runs on your computer and works on hosts that block Anthropic's cloud connector, such as WP Engine.
