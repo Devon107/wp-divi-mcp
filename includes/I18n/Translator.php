@@ -60,6 +60,21 @@ final class Translator {
 	const UNSAFE_MARKUP_MESSAGE = 'This page contains scripts, styles or SVG that your account cannot save (unfiltered_html). Ask an administrator to create the translation.';
 
 	/**
+	 * Most segments one i18n_extract page returns.
+	 */
+	const PAGE_SEGMENTS = 100;
+
+	/**
+	 * Text bytes after which an i18n_extract page ends (at least one segment is always returned).
+	 */
+	const PAGE_BYTES = 30000;
+
+	/**
+	 * How long staged translations (i18n_create_translation with stage=true) are kept.
+	 */
+	const STAGE_TTL = 6 * HOUR_IN_SECONDS;
+
+	/**
 	 * Translatable segments of a source post, as i18n_extract returns them.
 	 *
 	 * @param \WP_Post  $src    Source post (readable, translatable type).
@@ -68,7 +83,7 @@ final class Translator {
 	 * @return array{source_id:int, source_language:string, target_language:string, source_hash:string, segments:array, global_modules:array, warnings:string[]}
 	 * @throws ToolError invalid_argument (legacy content, no source language, same language).
 	 */
-	public static function extract( \WP_Post $src, Languages $l, string $target ): array {
+	public static function extract( \WP_Post $src, Languages $l, string $target, int $offset = 0, int $limit = self::PAGE_SEGMENTS ): array {
 		$prep     = self::prepare( $src, $l, $target );
 		$warnings = array();
 
@@ -91,14 +106,32 @@ final class Translator {
 			$warnings[] = sprintf( 'Theme Builder footer (layout %d) has no %s version.', $footer['layout_id'], $target );
 		}
 
+		$all   = self::segments( $prep );
+		$total = count( $all );
+		if ( $offset < 0 || ( $offset > 0 && $offset >= $total ) ) {
+			throw new ToolError( sprintf( 'offset %d is past the last segment (%d segments).', $offset, $total ), 'invalid_argument' );
+		}
+		$limit    = max( 1, min( $limit, self::PAGE_SEGMENTS ) );
 		$segments = array();
-		foreach ( self::segments( $prep ) as $seg ) {
+		$bytes    = 0;
+		for ( $i = $offset; $i < $total && count( $segments ) < $limit; $i++ ) {
+			$seg = $all[ $i ];
+			$len = strlen( $seg['text'] );
+			if ( $segments && $bytes + $len > self::PAGE_BYTES ) {
+				break;
+			}
+			$bytes     += $len;
 			$segments[] = array(
 				'id'      => $seg['id'],
 				'kind'    => $seg['kind'],
 				'context' => $seg['context'],
 				'text'    => $seg['text'],
 			);
+		}
+		$next = $offset + count( $segments );
+		$next = $next < $total ? $next : null;
+		if ( null !== $next ) {
+			$warnings[] = sprintf( 'Page %d-%d of %d segments: call i18n_extract again with offset=%d for the rest. Send each page\'s translations to i18n_create_translation with stage=true, and create with a last call without stage.', $offset + 1, $next, $total, $next );
 		}
 		$modules = array();
 		foreach ( $prep['globals'] as $g ) {
@@ -114,6 +147,9 @@ final class Translator {
 			'source_language' => $prep['source_language'],
 			'target_language' => $target,
 			'source_hash'     => self::digest( $src, $prep ),
+			'total_segments'  => $total,
+			'offset'          => $offset,
+			'next_offset'     => $next,
 			'segments'        => $segments,
 			'global_modules'  => $modules,
 			'warnings'        => array_merge( $warnings, $prep['notes'] ),
@@ -154,24 +190,12 @@ final class Translator {
 			throw new ToolError( sprintf( 'Post %d already has a %s translation (post %d); updating an existing translation is not supported.', $src->ID, $target, $existing ), 'conflict', array( 'existing_id' => $existing ) );
 		}
 		if ( ! hash_equals( self::digest( $src, $prep ), $hash ) ) {
+			self::clear_stage( $src->ID, $target );
 			throw new ToolError( 'The source changed since i18n_extract (content, title, excerpt, SEO fields or a global module); extract again.', 'conflict' );
 		}
 
-		$known = array();
-		foreach ( self::segments( $prep ) as $seg ) {
-			$known[ $seg['id'] ] = $seg;
-		}
-		$unknown = array();
-		foreach ( $segments as $id => $text ) {
-			if ( ! isset( $known[ (string) $id ] ) ) {
-				$unknown[] = (string) $id;
-			} elseif ( ! is_string( $text ) ) {
-				throw new ToolError( 'Segment "' . $id . '" must be a string.', 'invalid_argument' );
-			}
-		}
-		if ( $unknown ) {
-			throw new ToolError( 'Unknown segment id(s): ' . implode( ', ', $unknown ) . '. Use the ids i18n_extract returned.', 'invalid_argument' );
-		}
+		$known    = self::check_ids( $prep, $segments );
+		$segments = array_replace( self::staged( $src->ID, $target, $hash ), $segments );
 
 		$type = PostSupport::post_type( $src->post_type );
 		if ( ! current_user_can( $type->cap->create_posts ) ) {
@@ -271,6 +295,8 @@ final class Translator {
 			throw $e instanceof ToolError ? $e : new ToolError( 'Could not create the translation: ' . $e->getMessage(), 'create_failed' );
 		}
 
+		self::clear_stage( $src->ID, $target );
+
 		if ( $untranslated ) {
 			$warnings[] = 'Links kept to content with no ' . $target . ' translation: ' . implode( ', ', array_unique( $untranslated ) ) . '.';
 		}
@@ -291,6 +317,116 @@ final class Translator {
 				'warnings'               => $warnings,
 			)
 		);
+	}
+
+	/**
+	 * Keep a batch of translations for a later create call (big pages are sent in batches).
+	 *
+	 * @param \WP_Post  $src      Source post.
+	 * @param Languages $l        Language adapter.
+	 * @param string    $target   Target language code.
+	 * @param string    $hash     source_hash from extract.
+	 * @param array     $segments Segment id => translated text.
+	 * @return array{source_id:int, target_language:string, staged:int, received:int, total_segments:int, missing:int}
+	 * @throws ToolError conflict (translation exists, source changed), invalid_argument.
+	 */
+	public static function stage( \WP_Post $src, Languages $l, string $target, string $hash, array $segments ): array {
+		$prep     = self::prepare( $src, $l, $target );
+		$existing = $l->translation_of( $src->ID, $target );
+		if ( null !== $existing ) {
+			throw new ToolError( sprintf( 'Post %d already has a %s translation (post %d); updating an existing translation is not supported.', $src->ID, $target, $existing ), 'conflict', array( 'existing_id' => $existing ) );
+		}
+		if ( ! hash_equals( self::digest( $src, $prep ), $hash ) ) {
+			self::clear_stage( $src->ID, $target );
+			throw new ToolError( 'The source changed since i18n_extract (content, title, excerpt, SEO fields or a global module); extract again.', 'conflict' );
+		}
+		$known  = self::check_ids( $prep, $segments );
+		$merged = array_replace( self::staged( $src->ID, $target, $hash ), $segments );
+		set_transient(
+			self::stage_key( $src->ID, $target ),
+			array(
+				'hash'     => $hash,
+				'segments' => $merged,
+			),
+			self::STAGE_TTL
+		);
+		return array(
+			'source_id'       => (int) $src->ID,
+			'target_language' => $target,
+			'staged'          => count( $segments ),
+			'received'        => count( $merged ),
+			'total_segments'  => count( $known ),
+			'missing'         => count( array_diff_key( $known, $merged ) ),
+		);
+	}
+
+	/**
+	 * Segments of $prep by id, after checking that every given id is one of them.
+	 *
+	 * @param array $prep     From prepare().
+	 * @param array $segments Segment id => translated text.
+	 * @return array<string, array>
+	 * @throws ToolError invalid_argument.
+	 */
+	private static function check_ids( array $prep, array $segments ): array {
+		$known = array();
+		foreach ( self::segments( $prep ) as $seg ) {
+			$known[ $seg['id'] ] = $seg;
+		}
+		$unknown = array();
+		foreach ( $segments as $id => $text ) {
+			if ( ! isset( $known[ (string) $id ] ) ) {
+				$unknown[] = (string) $id;
+			} elseif ( ! is_string( $text ) ) {
+				throw new ToolError( 'Segment "' . $id . '" must be a string.', 'invalid_argument' );
+			}
+		}
+		if ( $unknown ) {
+			throw new ToolError( 'Unknown segment id(s): ' . implode( ', ', $unknown ) . '. Use the ids i18n_extract returned.', 'invalid_argument' );
+		}
+		return $known;
+	}
+
+	/**
+	 * Transient name of the current user's staged translations of a post into a language.
+	 *
+	 * @param int    $src_id Source id.
+	 * @param string $target Target language code.
+	 * @return string
+	 */
+	private static function stage_key( int $src_id, string $target ): string {
+		return 'wpdm_i18n_stage_' . get_current_user_id() . '_' . $src_id . '_' . md5( $target );
+	}
+
+	/**
+	 * Staged translations for this source version (an older version's are dropped).
+	 *
+	 * @param int    $src_id Source id.
+	 * @param string $target Target language code.
+	 * @param string $hash   Current source_hash.
+	 * @return array Segment id => text.
+	 */
+	private static function staged( int $src_id, string $target, string $hash ): array {
+		$stage = get_transient( self::stage_key( $src_id, $target ) );
+		if ( ! is_array( $stage ) || ! isset( $stage['hash'], $stage['segments'] ) || ! is_array( $stage['segments'] ) ) {
+			return array();
+		}
+		if ( ! is_string( $stage['hash'] ) || ! hash_equals( $stage['hash'], $hash ) ) {
+			self::clear_stage( $src_id, $target );
+			return array();
+		}
+		return $stage['segments'];
+	}
+
+	/**
+	 * Drop staged translations.
+	 *
+	 * @param int    $src_id Source id.
+	 * @param string $target Target language code.
+	 * @return void
+	 */
+	private static function clear_stage( int $src_id, string $target ): void {
+		delete_transient( self::stage_key( $src_id, $target ) );
 	}
 
 	// ----- analysis ----------------------------------------------------------

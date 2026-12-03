@@ -951,4 +951,106 @@ class I18nTranslateTest extends WP_UnitTestCase {
 		$this->assertSame( get_permalink( $this->about_fr ), $json['url'] );
 		$this->assertSame( 'Shop', $json['author']['name'] );
 	}
+
+	// ----- paging ----------------------------------------------------------
+
+	/**
+	 * A page with $n text modules, each holding $text plus its number.
+	 */
+	private function big_page( int $n, string $text = 'Line' ): int {
+		$blocks = '';
+		for ( $i = 1; $i <= $n; $i++ ) {
+			$blocks .= '<!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"<p>' . $text . ' ' . $i . '</p>"}}}} /-->';
+		}
+		$id = $this->insert( array( 'post_title' => 'Big', 'post_content' => '<!-- wp:divi/placeholder -->' . $blocks . '<!-- /wp:divi/placeholder -->' ) );
+		$this->languages()->set_language( $id, 'en' );
+		return $id;
+	}
+
+	private function extract_page( int $id, int $offset ): array {
+		return $this->ok( $this->admin, 'i18n_extract', array( 'id' => $id, 'target_language' => 'fr', 'offset' => $offset ) );
+	}
+
+	public function test_extract_pages_by_count_and_stages_translations() {
+		$id    = $this->big_page( 150 );
+		$first = $this->extract_page( $id, 0 );
+		$this->assertSame( 151, $first['total_segments'], 'Title plus 150 texts.' );
+		$this->assertCount( 100, $first['segments'] );
+		$this->assertSame( 100, $first['next_offset'] );
+		$this->assertStringContainsString( 'offset=100', implode( ' ', $first['warnings'] ) );
+
+		$second = $this->extract_page( $id, 100 );
+		$this->assertCount( 51, $second['segments'] );
+		$this->assertNull( $second['next_offset'] );
+		$this->assertSame( $first['source_hash'], $second['source_hash'] );
+		$ids = array_merge( array_column( $first['segments'], 'id' ), array_column( $second['segments'], 'id' ) );
+		$this->assertSame( $ids, array_values( array_unique( $ids ) ), 'Pages do not overlap.' );
+
+		$before = self::post_count();
+		$stage  = function ( array $page ) use ( $id, $first ) {
+			return $this->ok(
+				$this->admin,
+				'i18n_create_translation',
+				array(
+					'source_id'       => $id,
+					'target_language' => 'fr',
+					'source_hash'     => $first['source_hash'],
+					'segments'        => self::translate_all( $page ),
+					'stage'           => true,
+				)
+			);
+		};
+		$one = $stage( $first );
+		$this->assertSame( 100, $one['received'] );
+		$this->assertSame( 51, $one['missing'] );
+		$two = $stage( $second );
+		$this->assertSame( 151, $two['received'] );
+		$this->assertSame( 0, $two['missing'] );
+		$this->assertSame( $before, self::post_count(), 'Staging creates nothing.' );
+
+		$result  = $this->create( $id, $first, array() );
+		$content = get_post_field( 'post_content', $result['id'], 'raw' );
+		$this->assertStringContainsString( 'FR <p>Line 1</p>', self::attrs_of( $content, 1 )['content']['innerContent']['desktop']['value'] );
+		$this->assertStringContainsString( 'FR <p>Line 150</p>', self::attrs_of( $content, 150 )['content']['innerContent']['desktop']['value'] );
+		$this->assertSame( 'FR Big', get_post_field( 'post_title', $result['id'] ) );
+		$this->assertStringNotContainsString( 'No translation for', self::warnings_text( $result ) );
+	}
+
+	public function test_extract_pages_by_size() {
+		$id    = $this->big_page( 12, str_repeat( 'Long sentence here. ', 400 ) ); // About 8 KB each.
+		$first = $this->extract_page( $id, 0 );
+		$this->assertLessThan( 12, count( $first['segments'] ) );
+		$this->assertLessThanOrEqual( 30000, array_sum( array_map( 'strlen', array_column( $first['segments'], 'text' ) ) ) );
+		$seen = count( $first['segments'] );
+		$next = $first['next_offset'];
+		while ( null !== $next ) {
+			$page  = $this->extract_page( $id, $next );
+			$seen += count( $page['segments'] );
+			$next  = $page['next_offset'];
+		}
+		$this->assertSame( 13, $seen );
+		$this->assertSame( 'invalid_argument', $this->error( $this->admin, 'i18n_extract', array( 'id' => $id, 'target_language' => 'fr', 'offset' => 13 ) )->error_code() );
+	}
+
+	public function test_stage_dropped_when_source_changes() {
+		$id      = $this->big_page( 3 );
+		$extract = $this->extract( $id );
+		$this->ok(
+			$this->admin,
+			'i18n_create_translation',
+			array(
+				'source_id'       => $id,
+				'target_language' => 'fr',
+				'source_hash'     => $extract['source_hash'],
+				'segments'        => array( 'b1.content' => '<p>Ligne 1</p>' ),
+				'stage'           => true,
+			)
+		);
+		wp_update_post( array( 'ID' => $id, 'post_title' => 'Big 2' ) );
+		$again = $this->extract( $id );
+		$this->assertNotSame( $extract['source_hash'], $again['source_hash'] );
+		$result = $this->create( $id, $again, array( 't' => 'Grand' ) );
+		$this->assertStringNotContainsString( 'Ligne 1', get_post_field( 'post_content', $result['id'], 'raw' ), 'Translations staged for an older version are not used.' );
+		$this->assertStringContainsString( 'No translation for', self::warnings_text( $result ) );
+	}
 }
