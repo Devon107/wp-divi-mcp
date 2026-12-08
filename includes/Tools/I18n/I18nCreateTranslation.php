@@ -25,7 +25,7 @@ final class I18nCreateTranslation extends Tool {
 	}
 
 	public function description(): string {
-		return 'Step 2 of a translation: send the translated segments from i18n_extract (same source_hash). Copies the source exactly with the texts swapped in, as a draft in target_language (codes from i18n_status) linked to the source. Creates missing global module versions (listed in created_global_modules), points internal links to their translations, translates the Yoast fields. Missing segments keep the source text; a segment that lost a ⟦n⟧ marker or an HTML tag keeps the source text; both are reported in warnings. conflict when the source changed (extract again) or a translation already exists (existing_id). Review the draft, publish later.';
+		return 'Step 2 of a translation: send the translated segments from i18n_extract (same source_hash). Copies the source exactly with the texts swapped in, as a draft in target_language (codes from i18n_status) linked to the source. Creates missing global module versions (listed in created_global_modules), points internal links to their translations, translates the Yoast fields. Missing segments keep the source text; a segment that lost a ⟦n⟧ marker or an HTML tag keeps the source text; both are reported in warnings. conflict when the source changed (extract again) or a translation already exists (existing_id). Big pages (i18n_extract gave next_offset): send each page with stage=true (kept for 6 hours, creates nothing, returns received and missing counts), then call once without stage, with the last translations or {}, to create the draft from everything sent. Review the draft, publish later.';
 	}
 
 	public function input_schema(): array {
@@ -56,6 +56,10 @@ final class I18nCreateTranslation extends Tool {
 					'type'        => 'string',
 					'description' => 'URL slug of the translation (optional).',
 				),
+				'stage'           => array(
+					'type'        => 'boolean',
+					'description' => 'true: only keep these translations for the final call (pages of a big source). Default false: create the translation now from these plus any staged ones.',
+				),
 			),
 			'required'             => array( 'source_id', 'target_language', 'source_hash', 'segments' ),
 			'additionalProperties' => false,
@@ -76,6 +80,9 @@ final class I18nCreateTranslation extends Tool {
 		I18nSupport::translatable( $languages, $post );
 		if ( 'trash' === $post->post_status ) {
 			throw new ToolError( 'Post ' . $post->ID . ' is in the trash. Restore it with restore_post first.', 'invalid_state' );
+		}
+		if ( ! empty( $args['stage'] ) ) {
+			return Translator::stage( $post, $languages, $target, $args['source_hash'], $args['segments'] );
 		}
 		return Translator::create( $post, $languages, $target, $args['source_hash'], $args['segments'], $args['slug'] ?? null );
 	}
