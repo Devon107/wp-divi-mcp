@@ -12,7 +12,7 @@ class PluginTest extends TestCase {
 
 	public function test_plugin_boots() {
 		$this->assertTrue( defined( 'WPDM_VERSION' ) );
-		$this->assertSame( '0.3.0', WPDM_VERSION );
+		$this->assertSame( '0.3.1', WPDM_VERSION );
 		$this->assertSame( Plugin::instance(), Plugin::instance() );
 	}
 }

@@ -2,7 +2,7 @@
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.3.0
+Stable tag: 0.3.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,9 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 4. Add the URL to Claude as a custom connector, or use "Download for Claude Desktop" to install a Claude Desktop extension for that connection. The extension runs on your computer, so it also works on hosts that block Anthropic's cloud connector (such as WP Engine).
 
 == Changelog ==
+
+= 0.3.1 =
+* New: large pages are translated in parts. `i18n_extract` takes `offset` and returns at most 100 segments or about 30 KB of text per call, with `total_segments` and `next_offset`. `i18n_create_translation` takes `stage=true` to keep a batch for 6 hours; the final call without `stage` creates the draft from all batches. Staged batches are dropped if the source page changes.
 
 = 0.3.0 =
 * New: publication dates. `update_post` and `create_post` accept `date` with any status: a past date backdates, a future date with publish schedules the post.
