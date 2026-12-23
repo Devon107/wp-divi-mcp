@@ -22,6 +22,10 @@ class ComponentToolsTest extends WP_UnitTestCase {
 
 	/** @var int */
 	private $admin;
+	/** @var string[] CSS files to remove. */
+	private $css = array();
+	/** @var string[] 'all' each time the CSS of the whole site is cleared. */
+	private $cleared = array();
 
 	public function set_up() {
 		parent::set_up();
@@ -30,9 +34,27 @@ class ComponentToolsTest extends WP_UnitTestCase {
 			grant_super_admin( $this->admin );
 		}
 		wp_set_current_user( $this->admin );
+		$this->css     = array();
+		$this->cleared = array();
+		add_action(
+			'et_core_static_resources_removed',
+			function ( $post_id ) {
+				if ( ! $post_id ) {
+					$this->cleared[] = 'all';
+				}
+			}
+		);
 	}
 
 	public function tear_down() {
+		foreach ( $this->css as $file ) {
+			if ( file_exists( $file ) ) {
+				unlink( $file );
+			}
+			if ( is_dir( dirname( $file ) ) && 2 === count( scandir( dirname( $file ) ) ) ) {
+				rmdir( dirname( $file ) );
+			}
+		}
 		parent::tear_down();
 		unset( $GLOBALS['et_pb_role_settings'] );
 		wp_set_current_user( 0 );
@@ -393,5 +415,161 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$shown = WPDM\Divi\Components::references( self::raw( $page ) );
 		$this->assertCount( 1, $shown );
 		$this->assertSame( 'publish', get_post_status( $shown[0]['id'] ) );
+	}
+
+	// ----- changing an original --------------------------------------------
+
+	const SIZE = 'content.decoration.bodyFont.body.font.desktop.value.size';
+
+	/** A change of the font size through each tool. */
+	private static function size_change( string $tool, int $id, string $size ): array {
+		$new = preg_replace( '/"size":"\w+"/', '"size":"' . $size . '"', self::raw( $id ) );
+		switch ( $tool ) {
+			case 'divi_edit_layout':
+				return self::edit_args( $id, array( array( 'op' => 'update', 'ref' => '1', 'set' => array( self::SIZE => $size ) ) ) );
+			case 'update_post':
+				return array( 'id' => $id, 'content' => $new, 'force' => true );
+			case 'edit_post_content':
+				preg_match( '/"size":"\w+"/', self::raw( $id ), $m );
+				return array( 'id' => $id, 'edits' => array( array( 'old_string' => $m[0], 'new_string' => '"size":"' . $size . '"' ) ) );
+			default:
+				$backup = WPDM\Divi\Backups::save( 'post_content', $id, $new, array( 'post_type' => 'et_pb_layout' ), '' );
+				return array( 'backup_id' => $backup );
+		}
+	}
+
+	/** @return array[] */
+	public function writers(): array {
+		return array_map(
+			static function ( $tool ) {
+				return array( $tool );
+			},
+			array( 'divi_edit_layout', 'update_post', 'edit_post_content', 'divi_restore_backup' )
+		);
+	}
+
+	/** A CSS file as Divi leaves it for a page, older than any clearing in this test. */
+	private function css_file( int $page ): string {
+		$dir = ET_Core_PageResource::get_cache_directory() . '/' . $page;
+		wp_mkdir_p( $dir );
+		$file = $dir . '/et-core-unified-' . $page . '.min.css';
+		file_put_contents( $file, 'a{}' );
+		touch( $file, time() - 60 );
+		$this->css[] = $file;
+		return $file;
+	}
+
+	/** 5.9 deletes the files; 5.21 notes when it cleared all of them. */
+	private static function is_stale( string $file ): bool {
+		clearstatcache();
+		$note = ET_Core_PageResource::get_cache_directory() . '/.cache-cleared-at';
+		return ! file_exists( $file ) || ( file_exists( $note ) && (int) file_get_contents( $note ) >= filemtime( $file ) );
+	}
+
+	/** @dataProvider writers */
+	public function test_every_writer_warns_and_clears_the_css( string $tool ) {
+		$text    = ComponentsTest::component( ComponentsTest::text( 'Base' ), 'module', 'Notice' );
+		$section = ComponentsTest::component( '<!-- wp:divi/section -->' . ComponentsTest::ref( $text ) . '<!-- /wp:divi/section -->', 'section', 'Footer CTA' );
+		$direct  = ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_title' => 'Home' ) );
+		$through = ComponentsTest::page( '', array( 'post_title' => 'About', 'post_content' => wp_slash( ComponentsTest::ref( $section, 'divi/section' ) ) ) );
+		ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_title' => 'Hidden draft', 'post_status' => 'draft' ) );
+		$files   = array( $this->css_file( $direct ), $this->css_file( $through ) );
+		$before  = self::raw( $text );
+
+		$message = $this->refuses( 'confirmation_required', $tool, self::size_change( $tool, $text, '51px' ) );
+		foreach ( array( 'component', "\"Home\" ($direct)", "\"About\" ($through)", '2 published' ) as $part ) {
+			$this->assertStringContainsString( $part, $message );
+		}
+		$this->assertStringNotContainsString( 'Hidden draft', $message );
+		$this->assertSame( $before, self::raw( $text ) );
+
+		$this->cleared = array(); // Divi also clears when a post is created.
+		$this->ok( $tool, self::size_change( $tool, $text, '51px' ) + array( 'confirm_published' => true ) );
+		$this->assertStringContainsString( '"size":"51px"', self::raw( $text ) );
+		$this->assertSame( array( true, true ), array_map( array( self::class, 'is_stale' ), $files ) );
+		$this->assertSame( array( 'all' ), $this->cleared );
+	}
+
+	/** @dataProvider writers */
+	public function test_a_normal_page_has_no_component_notice( string $tool ) {
+		$page = ComponentsTest::page( ComponentsTest::text( 'x' ) );
+		$file = $this->css_file( self::factory()->post->create() );
+		touch( $file, time() + 60 );
+		$args = 'divi_edit_layout' === $tool
+			? self::edit_args( $page, array( array( 'op' => 'update', 'ref' => self::REF_AT, 'set' => array( self::SIZE => '51px' ) ) ) )
+			: self::size_change( $tool, $page, '51px' );
+		$this->assertStringNotContainsString( 'component', $this->refuses( 'confirmation_required', $tool, $args ) );
+		$this->cleared = array();
+		$this->ok( $tool, $args + array( 'confirm_published' => true ) );
+		$this->assertFileExists( $file );
+		$this->assertSame( array(), $this->cleared );
+	}
+
+	/** @dataProvider writers */
+	public function test_every_writer_needs_the_permission_for_originals( string $tool ) {
+		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$text   = ComponentsTest::component( ComponentsTest::text( 'Base' ) );
+		$args   = self::size_change( $tool, $text, '51px' ) + array( 'confirm_published' => true );
+		$before = self::raw( $text );
+		$GLOBALS['et_pb_role_settings'] = array( 'editor' => array( 'edit_global_library' => 'off' ) );
+		$this->refuses( 'forbidden', $tool, $args, $editor );
+		$this->assertSame( $before, self::raw( $text ) );
+	}
+
+	public function test_an_original_keeps_one_main_block_of_its_type() {
+		$text   = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$one    = ComponentsTest::own_text( 'x' );
+		$before = self::raw( $text );
+		foreach ( array(
+			$one . $one                                               => 'invalid_position',
+			'<!-- wp:divi/section --><!-- /wp:divi/section -->'        => 'invalid_position',
+			'<p>x</p>'                                                 => 'invalid_position',
+			ComponentsTest::text( 'no map' )                           => 'invalid_argument',
+		) as $content => $code ) {
+			$this->refuses( $code, 'update_post', array( 'id' => $text, 'content' => $content, 'force' => true, 'confirm_published' => true ) );
+		}
+		$backup = WPDM\Divi\Backups::save( 'post_content', $text, $one . $one, array(), '' );
+		$this->refuses( 'invalid_position', 'divi_restore_backup', array( 'backup_id' => $backup, 'confirm_published' => true ) );
+		$this->refuses( 'invalid_position', 'divi_edit_layout', self::edit_args( $text, array( array( 'op' => 'remove', 'ref' => '1' ) ), array( 'confirm_published' => true ) ) );
+		$this->refuses( 'invalid_argument', 'edit_post_content', array( 'id' => $text, 'edits' => array( array( 'old_string' => 'content.innerContent', 'new_string' => 'content.other' ) ), 'confirm_published' => true ) );
+		$this->refuses( 'unsupported_content', 'divi_apply_layout', array( 'post_id' => $text, 'layout' => self::tree( array( 'text' => array( 'html' => 'x' ) ) ), 'confirm_published' => true ) );
+		$this->assertSame( $before, self::raw( $text ) );
+	}
+
+	public function test_a_component_cannot_contain_itself() {
+		$group = ComponentsTest::component( '<!-- wp:divi/group --><!-- /wp:divi/group -->', 'module', 'Inner' );
+		$outer = ComponentsTest::component( '<!-- wp:divi/group -->' . ComponentsTest::ref( $group, 'divi/group' ) . '<!-- /wp:divi/group -->', 'module', 'Outer' );
+		foreach ( array( $group, $outer ) as $id ) {
+			$insert = array( 'op' => 'insert', 'ref' => '1', 'position' => 'last_child', 'layout' => array( 'blocks' => array( array( 'component' => array( 'id' => $id ) ) ) ) );
+			$this->refuses( 'component_loop', 'divi_edit_layout', self::edit_args( $group, array( $insert ), array( 'confirm_published' => true ) ) );
+		}
+	}
+
+	public function test_an_edit_names_the_pages_that_keep_their_own_value() {
+		$text = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$map  = array( array( 'attrName' => 'content.innerContent' ) );
+		$own  = ComponentsTest::page( ComponentRef::markup( $text, 'divi/text', ET_BUILDER_VERSION, array( self::TEXT => 'mine' ), $map, new stdClass() ), array( 'post_title' => 'Own' ) );
+		ComponentsTest::page( ComponentsTest::ref( $text ) );
+		$edit = static function ( array $set ) use ( $text ) {
+			return self::edit_args( $text, array( array( 'op' => 'update', 'ref' => '1', 'set' => $set ) ), array( 'confirm_published' => true ) );
+		};
+		$out = $this->ok( 'divi_edit_layout', $edit( array( self::TEXT => 'New' ) ) );
+		$this->assertSame( array( 'total' => 1, 'posts' => array( array( 'id' => $own, 'title' => 'Own' ) ) ), $out['keep_own_value'] );
+		$this->assertArrayNotHasKey( 'keep_own_value', $this->ok( 'divi_edit_layout', $edit( array( self::SIZE => '51px' ) ) ) );
+	}
+
+	public function test_an_original_in_use_stays_published() {
+		$text = ComponentsTest::component( ComponentsTest::text( 'Base' ) );
+		$free = ComponentsTest::component( ComponentsTest::text( 'Base' ), 'module', 'Free' );
+		ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft', 'post_title' => 'Draft with it' ) );
+		$this->assertStringContainsString( 'Draft with it', $this->refuses( 'component_in_use', 'trash_post', array( 'id' => $text ) ) );
+		foreach ( array( 'draft', 'private', 'pending' ) as $status ) {
+			$this->refuses( 'component_in_use', 'update_post', array( 'id' => $text, 'status' => $status ) );
+		}
+		$this->refuses( 'component_in_use', 'update_post', array( 'id' => $text, 'terms' => array( 'scope' => array( 'not_global' ) ) ) );
+		$this->ok( 'update_post', array( 'id' => $text, 'title' => 'Renamed' ) );
+		$this->assertSame( 'publish', get_post_status( $text ) );
+		$this->ok( 'update_post', array( 'id' => $free, 'status' => 'draft' ) );
+		$this->ok( 'trash_post', array( 'id' => $free ) );
 	}
 }

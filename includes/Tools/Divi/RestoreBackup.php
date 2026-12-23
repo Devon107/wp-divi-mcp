@@ -8,6 +8,7 @@
 namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\Backups;
+use WPDM\Divi\Components;
 use WPDM\Divi\Globals;
 use WPDM\Divi\Presets;
 use WPDM\Mcp\Context;
@@ -105,6 +106,7 @@ final class RestoreBackup extends Tool {
 	private static function restore_post( array $backup, bool $confirm, Context $ctx ): array {
 		$post = DiviSupport::editable_post( $backup['source_id'] );
 		DiviSupport::check_published( $post, $confirm );
+		Components::check_original( $post, $backup['content'], true );
 
 		$safety  = DiviSupport::backup_post( $post->ID, $ctx, 'before_restore' );
 		$content = $backup['content'];
@@ -142,6 +144,8 @@ final class RestoreBackup extends Tool {
 				array_merge( $e->data(), array( 'backup_id' => $safety ) )
 			);
 		}
+
+		Components::written( $post );
 
 		return array(
 			'ok'            => true,

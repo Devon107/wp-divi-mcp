@@ -268,6 +268,152 @@ final class Components {
 	}
 
 	/**
+	 * What a change to this post means for others.
+	 *
+	 * @param int $id Post id.
+	 * @return string|null For the confirmation error; null when it is not a component.
+	 */
+	public static function notice( int $id ): ?string {
+		$found = self::find( $id );
+		if ( ! $found ) {
+			return null;
+		}
+		$posts = self::shown_on( $id );
+		$text  = 'It is the original of the component "' . $found['title'] . '", ';
+		return $text . ( $posts
+			? 'and ' . count( $posts ) . ' published, scheduled or private post(s) that show it would change: ' . self::names( $posts ) . '.'
+			: 'which no published post shows now.' );
+	}
+
+	/**
+	 * Does changing this post change what visitors see? Divi 5.21 also shows a component whose
+	 * original is a draft.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return bool
+	 */
+	public static function is_shown( \WP_Post $post ): bool {
+		return self::is_component( $post ) && array() !== self::shown_on( $post->ID );
+	}
+
+	/**
+	 * Titles and ids of some posts, for a message. Posts the user cannot read are only counted.
+	 *
+	 * @param array[] $posts List of {id, title}.
+	 * @return string
+	 */
+	private static function names( array $posts ): string {
+		$names = array();
+		foreach ( $posts as $post ) {
+			if ( count( $names ) < 5 && current_user_can( 'read_post', $post['id'] ) ) {
+				$names[] = '"' . $post['title'] . '" (' . $post['id'] . ')';
+			}
+		}
+		$more = count( $posts ) - count( $names );
+		return implode( ', ', $names ) . ( $more ? ( $names ? ' and ' : '' ) . $more . ' more' : '' );
+	}
+
+	/**
+	 * Refuse new content that would break a component. Does nothing for other posts.
+	 *
+	 * @param \WP_Post $post    Post.
+	 * @param string   $content New content.
+	 * @param bool     $restore The content is an earlier version, whose own fields may differ.
+	 * @return void
+	 * @throws ToolError forbidden, invalid_position, invalid_argument, component_loop.
+	 */
+	public static function check_original( \WP_Post $post, string $content, bool $restore = false ): void {
+		if ( ! self::is_component( $post ) ) {
+			return;
+		}
+		self::check_can_edit();
+		$old = self::root( (string) get_post_field( 'post_content', $post->ID, 'raw' ) );
+		$new = self::root( $content );
+		if ( $old && ( ! $new || $new['name'] !== $old['name'] || 1 !== count( BlockIndex::parse( $content )->children_of( '' ) ) ) ) {
+			throw new ToolError( 'Post ' . $post->ID . ' is the original of a component, so its content must be exactly one ' . $old['name'] . ' block. Change it with divi_edit_layout.', 'invalid_position' );
+		}
+		if ( $old && ! $restore && self::map( $old ) !== self::map( $new ) ) {
+			throw new ToolError( 'This would change the fields that each page may change in component ' . $post->ID . ' (' . ComponentRef::MAP . '). Those are chosen in Divi.', 'invalid_argument' );
+		}
+		if ( self::contains( $content, $post->ID ) ) {
+			throw new ToolError( 'Component ' . $post->ID . ' would contain itself, directly or through another component.', 'component_loop' );
+		}
+	}
+
+	/**
+	 * Call after writing to a post. Pages that show a component keep its old CSS until Divi's
+	 * generated files are gone.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return void
+	 */
+	public static function written( \WP_Post $post ): void {
+		if ( self::is_component( $post ) && class_exists( '\ET_Core_PageResource' ) ) {
+			\ET_Core_PageResource::remove_static_resources( 'all', 'all', true ); // Without force, 5.9.0 keeps them.
+		}
+	}
+
+	/**
+	 * Refuse to take away a component that something uses. Does nothing for other posts.
+	 *
+	 * @param \WP_Post $post Post.
+	 * @return void
+	 * @throws ToolError component_in_use.
+	 */
+	public static function check_unused( \WP_Post $post ): void {
+		$posts = self::is_component( $post ) ? ( self::usage()[ $post->ID ] ?? array() ) : array();
+		if ( $posts ) {
+			throw new ToolError( 'Component "' . $post->post_title . '" (' . $post->ID . ') is used by ' . count( $posts ) . ' post(s), which would lose it: ' . self::names( $posts ) . '. Detach or remove it there first (divi_edit_layout).', 'component_in_use', array( 'total' => count( $posts ) ) );
+		}
+	}
+
+	/**
+	 * Posts that keep a value of their own where an edit changes the original.
+	 *
+	 * @param int    $id     Component.
+	 * @param string $before Its content before.
+	 * @param string $after  Its content after.
+	 * @return array|null {total, posts: {id, title}[]}; null when there is none.
+	 */
+	public static function keep_own_value( int $id, string $before, string $after ): ?array {
+		$old = self::root( $before );
+		$new = self::root( $after );
+		$map = self::map( $new );
+		if ( ! $old || ! $new || ! $map ) {
+			return null;
+		}
+		$total = 0;
+		$out   = array();
+		foreach ( self::usage()[ $id ] ?? array() as $post ) {
+			if ( ! $post['own'] || ! self::has_own_change( $post['id'], $id, $map, $old['attrs'], $new['attrs'] ) ) {
+				continue;
+			}
+			++$total;
+			if ( count( $out ) < self::MAX_POSTS && current_user_can( 'read_post', $post['id'] ) ) {
+				$out[] = array(
+					'id'    => $post['id'],
+					'title' => $post['title'],
+				);
+			}
+		}
+		return $total ? array(
+			'total' => $total,
+			'posts' => $out,
+		) : null;
+	}
+
+	private static function has_own_change( int $post_id, int $id, array $map, \stdClass $old, \stdClass $new ): bool {
+		foreach ( self::references( (string) get_post_field( 'post_content', $post_id, 'raw' ) ) as $ref ) {
+			foreach ( $id === $ref['id'] && $ref['attrs'] ? ComponentRef::own( $ref['attrs'], $map ) : array() as $path => $unused ) {
+				if ( wp_json_encode( AttrPath::get( $old, $path ) ) !== wp_json_encode( AttrPath::get( $new, $path ) ) ) {
+					return true;
+				}
+			}
+		}
+		return false;
+	}
+
+	/**
 	 * Language of a post, on a site with a language plugin.
 	 *
 	 * @param int $id Post id.

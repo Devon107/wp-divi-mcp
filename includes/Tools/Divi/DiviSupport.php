@@ -137,9 +137,12 @@ final class DiviSupport {
 	 * @throws ToolError confirmation_required.
 	 */
 	public static function check_published( \WP_Post $post, bool $confirm ): void {
-		if ( ! $confirm && in_array( $post->post_status, self::PUBLISHED, true ) ) {
+		if ( ! $confirm && ( in_array( $post->post_status, self::PUBLISHED, true ) || Components::is_shown( $post ) ) ) {
+			$notice = Components::notice( $post->ID );
 			throw new ToolError(
-				'Post ' . $post->ID . ' is ' . $post->post_status . '; the change would be visible at once. Pass confirm_published=true to proceed, or build the design on a new draft page (divi_create_page).',
+				'Post ' . $post->ID . ' is ' . $post->post_status . '; the change would be visible at once. ' . ( null === $notice
+					? 'Pass confirm_published=true to proceed, or build the design on a new draft page (divi_create_page).'
+					: $notice . ' Ask the user, then pass confirm_published=true.' ),
 				'confirmation_required',
 				array(
 					'post_id' => $post->ID,

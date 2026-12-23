@@ -637,4 +637,31 @@ class LayoutEditorTest extends TestCase {
 		$this->component_error( 'unsupported_content', $inner, array( 'op' => 'detach', 'ref' => '1' ) );
 		$this->refuses( 'component_instance', $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ) );
 	}
+
+	public function test_the_main_block_of_a_component_stays() {
+		$content = '<!-- wp:divi/placeholder --><!-- wp:divi/section {"localAttrsMap":[]} --><!-- wp:divi/row /--><!-- wp:divi/row /--><!-- /wp:divi/section --><!-- /wp:divi/placeholder -->';
+		$editor  = new LayoutEditor( $content );
+		$editor->protect_root();
+		foreach ( array(
+			array( 'invalid_position', array( 'op' => 'remove', 'ref' => '1' ) ),
+			array( 'invalid_position', array( 'op' => 'duplicate', 'ref' => '1' ) ),
+			array( 'invalid_position', array( 'op' => 'move', 'ref' => '1', 'position' => 'last_child', 'to' => '1.1' ) ),
+			array( 'invalid_position', array( 'op' => 'detach', 'ref' => '1' ) ),
+			array( 'invalid_position', self::insert( 'after', '1', self::NEW_SECTION ) ),
+			array( 'invalid_position', self::insert( 'before', '1', self::NEW_SECTION ) ),
+			array( 'invalid_position', array( 'op' => 'move', 'ref' => '1.1', 'position' => 'after', 'to' => '1' ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'set' => array( 'localAttrsMap' => array() ) ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'unset' => array( 'localAttrsMap' ) ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'set' => array( 'globalModule' => '3' ) ) ),
+		) as $case ) {
+			try {
+				$editor->apply( array( $case[1] ) );
+				$this->fail( 'accepted ' . json_encode( $case[1] ) );
+			} catch ( EditError $e ) {
+				$this->assertSame( $case[0], $e->error_code(), $e->getMessage() );
+			}
+		}
+		$this->assertStringContainsString( '"a":1', $editor->apply( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1 ) ) ) )['content'] );
+		$editor->apply( array( array( 'op' => 'remove', 'ref' => '1.2' ), array( 'op' => 'duplicate', 'ref' => '1.1' ) ) );
+	}
 }

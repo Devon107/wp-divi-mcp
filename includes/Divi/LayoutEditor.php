@@ -69,6 +69,9 @@ final class LayoutEditor {
 	/** @var callable|null fn( int $id ): ?array, a published component of the site. */
 	private $components;
 
+	/** @var bool See protect_root(). */
+	private $protected = false;
+
 	/**
 	 * @param string        $content Block markup.
 	 * @param callable|null $clean   fn( string $block_name, mixed $value ): mixed. Makes the values
@@ -99,6 +102,16 @@ final class LayoutEditor {
 	public function parent_for( array $operation ): ?string {
 		$parent = $this->target( $operation )['parent'];
 		return null === $parent ? null : $parent['name'];
+	}
+
+	/**
+	 * The content is the original of a component: it keeps exactly one main block, and what
+	 * Divi stores in it about components does not change.
+	 *
+	 * @return void
+	 */
+	public function protect_root(): void {
+		$this->protected = true;
 	}
 
 	/**
@@ -176,6 +189,9 @@ final class LayoutEditor {
 	 */
 	private function run( array $op, int $i ): void {
 		$node = $this->index->node( $op['ref'] );
+		if ( $this->protected && '' === $node['parent'] ) {
+			$this->check_main( $op );
+		}
 		switch ( $op['op'] ) {
 			case 'insert':
 				$this->insert( $op );
@@ -201,6 +217,29 @@ final class LayoutEditor {
 			default:
 				$this->update( $op, $node, $i );
 		}
+	}
+
+	/**
+	 * Refuse what a component's main block does not allow.
+	 *
+	 * @param array $op Operation on it.
+	 * @return void
+	 * @throws EditError invalid_position, invalid_argument.
+	 */
+	private function check_main( array $op ): void {
+		if ( in_array( $op['op'], self::WHOLE, true ) ) {
+			throw self::main_error();
+		}
+		$paths = 'update' === $op['op'] ? array_merge( array_keys( (array) ( $op['set'] ?? array() ) ), array_values( (array) ( $op['unset'] ?? array() ) ) ) : array();
+		foreach ( $paths as $path ) {
+			if ( is_string( $path ) && in_array( explode( '.', $path )[0], ComponentRef::MARKS, true ) ) {
+				throw self::argument( $path . ' belongs to Divi and cannot change here. The fields that each page may change are chosen in Divi, in the original of the component' );
+			}
+		}
+	}
+
+	private static function main_error(): EditError {
+		return new EditError( 'This is the original of a component, which has exactly one main block (ref 1): it cannot be moved, duplicated, removed or detached, and nothing can go next to it. Put new blocks inside it (first_child, last_child).', 'invalid_position' );
 	}
 
 	/**
@@ -279,6 +318,9 @@ final class LayoutEditor {
 		$parent = $anchor;
 		if ( 'before' === $position || 'after' === $position ) {
 			$parent = '' === $anchor['parent'] ? null : $this->index->node( $anchor['parent'] );
+		}
+		if ( $this->protected && null === $parent ) {
+			throw self::main_error();
 		}
 		return array(
 			'position' => $position,

@@ -137,6 +137,10 @@ final class EditLayout extends Tool {
 		$post    = DiviSupport::editable_post( $args['post_id'] );
 		DiviSupport::check_published( $post, ! empty( $args['confirm_published'] ) );
 
+		$is_original = Components::is_component( $post );
+		if ( $is_original ) {
+			Components::check_can_edit();
+		}
 		$before = DiviSupport::stored( $post->ID );
 		DiviSupport::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
@@ -155,6 +159,9 @@ final class EditLayout extends Tool {
 					return $found;
 				}
 			);
+			if ( $is_original ) {
+				$editor->protect_root();
+			}
 			$envelope = array(
 				'global_colors'    => array(),
 				'global_variables' => array(),
@@ -167,6 +174,7 @@ final class EditLayout extends Tool {
 			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
 		}
 		LayoutInput::check_size( $edit['content'] );
+		Components::check_original( $post, $edit['content'] );
 
 		$checked  = self::validate( $before, $edit['content'], $envelope );
 		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );
@@ -181,6 +189,10 @@ final class EditLayout extends Tool {
 			'touched'         => $edit['touched'],
 			'existing_errors' => $checked['existing_errors'],
 		);
+		$keep = $is_original ? Components::keep_own_value( $post->ID, $before, $edit['content'] ) : null;
+		if ( $keep ) {
+			$out['keep_own_value'] = $keep; // These posts will not show the change.
+		}
 
 		if ( $dry_run ) {
 			try {
@@ -231,6 +243,7 @@ final class EditLayout extends Tool {
 			} catch ( \Throwable $e ) {
 				throw DiviSupport::apply_failure( $e, $post->ID, $done['step'] ?? $step, $backup_id, $done['globals'], $done['uploaded'], false, '' );
 			}
+			Components::written( $post );
 			$after = DiviSupport::stored( $post->ID );
 			if ( $after !== $content ) {
 				$warnings[] = 'WordPress or a plugin changed the content while saving it (HTML filters, for example). Inspect the edited blocks.';
