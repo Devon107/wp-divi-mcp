@@ -112,6 +112,9 @@ final class Validator {
 	 */
 	private $site_components;
 
+	/** @var bool The content is the original of a component: its main block has no parent. */
+	private $original = false;
+
 	/**
 	 * @param array|null $catalog           Catalog document (module-catalog.json shape); null = Catalog::load().
 	 * @param bool       $strict_tree_hints Flag unprefixed value helpers in icon values.
@@ -170,11 +173,13 @@ final class Validator {
 	 * Remember the ids the target site already has, so references to them are
 	 * not reported as missing.
 	 *
-	 * @param array $site_globals {colors?: string[], variables?: string[]} (ids).
+	 * @param array $site_globals {colors?: string[], variables?: string[]} (ids); original?: bool,
+	 *                            the content is the original of a component.
 	 * @return void
 	 */
 	private function site_globals( array $site_globals ): void {
 		$this->site_components = $site_globals['components'] ?? null;
+		$this->original        = ! empty( $site_globals['original'] );
 		foreach ( (array) ( $site_globals['colors'] ?? array() ) as $id ) {
 			$this->site_colors[ (string) $id ] = true;
 		}
@@ -478,7 +483,9 @@ final class Validator {
 		$cat      = isset( $info['category'] ) ? $info['category'] : null;
 		$children = isset( $info['children'] ) && is_array( $info['children'] ) ? $info['children'] : array();
 
-		if ( 'divi/section' === $name ) {
+		// The main block of an original stands alone like a section, whatever its type.
+		$is_main = $this->original && in_array( $parent, array( null, 'divi/placeholder' ), true );
+		if ( 'divi/section' === $name || $is_main ) {
 			if ( ! in_array( $parent, array( null, 'divi/placeholder' ), true ) ) {
 				$rep->err( "{$where}: sections must be top-level (parent is {$parent})" );
 			}

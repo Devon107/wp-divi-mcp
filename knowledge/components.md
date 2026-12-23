@@ -134,10 +134,10 @@ After creating a component, that restores the page; the component stays in the D
 
 ## 4. Limits
 
-- **Divi 5.9 freezes own fields.** Saving a page in its Visual Builder copies the original's value
-  of every own field into the page. From then on, changing that field in the original does not reach
-  that page: look at `usage` and `keep_own_value`. `update` with `unset` on that page makes it follow
-  the original again. Divi 5.21 does not do this.
+- **Older Divi 5 versions freeze own fields** (seen in 5.9 and 5.14). Saving a page in the Visual
+  Builder copies the original's value of every own field into the page. From then on, changing that
+  field in the original does not reach that page: look at `usage` and `keep_own_value`. `update` with
+  `unset` on that page makes it follow the original again. Divi 5.21 does not do this.
 - An original must stay published: pages lose it otherwise.
 - Components in Divi 4 format are listed with a `note`. Open and save them in the Visual Builder
   before using them here.
@@ -151,7 +151,7 @@ After creating a component, that restores the page; the component stays in the D
 |---|---|
 | `unknown_component` | No published component with that id. List again |
 | `component_instance` | The block belongs to a component, or the path is not an own field. Edit the original or detach; the message has the id |
-| `component_in_use` | Pages still show it, so it cannot be trashed or unpublished. Remove or detach it there first |
+| `component_in_use` | Pages still show it, so it cannot be trashed or unpublished. Remove or detach it there first. Pages in the trash count too: the message says which ones to restore or delete |
 | `component_loop` | A component cannot contain itself, directly or through another |
 | `duplicate_name` | A component already has that name. Use it, or choose another name |
 | `invalid_position` | It does not go there, or the original would lose its single main block |

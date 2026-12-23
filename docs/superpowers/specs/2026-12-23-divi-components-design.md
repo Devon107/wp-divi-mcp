@@ -123,7 +123,7 @@ What Divi asks for: editing the post, access to the library, and "edit global it
 
 ### Known limit in older Divi
 
-In 5.9.0, saving a page in the Visual Builder copies the original's value of every own field into the page. From then on, changing that field in the original does not reach that page. This is how Divi 5.9 works and the plugin cannot avoid it. It only affects own fields. The list and the edit result show those pages as pages with their own value. 5.21.0 does not do this. For 5.14 it is unknown.
+In 5.9.0, saving a page in the Visual Builder copies the original's value of every own field into the page. From then on, changing that field in the original does not reach that page. This is how Divi 5.9 works and the plugin cannot avoid it. It only affects own fields. The list and the edit result show those pages as pages with their own value. 5.21.0 does not do this. 5.14.0 does it too (seen on a real site).
 
 ### Reference and limits
 

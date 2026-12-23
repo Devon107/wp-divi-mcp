@@ -571,6 +571,33 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$this->ok( 'trash_post', array( 'id' => $free ) );
 	}
 
+	public function test_a_component_used_only_in_the_trash_says_what_to_do() {
+		$text = ComponentsTest::component( ComponentsTest::text( 'Base' ) );
+		$gone = ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft', 'post_title' => 'Thrown away' ) );
+		wp_trash_post( $gone );
+		$message = $this->refuses( 'component_in_use', 'trash_post', array( 'id' => $text ) );
+		$this->assertStringContainsString( 'In the trash: "Thrown away" (' . $gone . ')', $message );
+		$this->assertStringContainsString( 'restore_post', $message );
+		$this->assertStringNotContainsString( 'Used by', $message );
+
+		ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft', 'post_title' => 'Still here' ) );
+		$message = $this->refuses( 'component_in_use', 'trash_post', array( 'id' => $text ) );
+		$this->assertStringContainsString( 'Used by: "Still here"', $message );
+		$this->assertStringContainsString( 'In the trash: "Thrown away"', $message );
+	}
+
+	/** The main block of an original has no parent, whatever its type. */
+	public function test_the_main_block_of_an_original_is_not_an_error() {
+		$row = '<!-- wp:divi/row --><!-- wp:divi/column -->' . ComponentsTest::text( 'x' ) . '<!-- /wp:divi/column --><!-- /wp:divi/row -->';
+		foreach ( array( '1.1.1' => ComponentsTest::component( $row, 'row' ), '1' => ComponentsTest::component( ComponentsTest::text( 'x' ) ) ) as $ref => $id ) {
+			$args = self::edit_args( $id, array( array( 'op' => 'update', 'ref' => (string) $ref, 'set' => array( self::TEXT => 'New' ) ) ), array( 'confirm_published' => true ) );
+			$this->assertSame( 0, $this->ok( 'divi_edit_layout', $args )['existing_errors'] );
+		}
+		// A module loose in a page is still one.
+		$page = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_content' => wp_slash( '<!-- wp:divi/placeholder -->' . ComponentsTest::text( 'x' ) . '<!-- /wp:divi/placeholder -->' ) ) );
+		$this->assertSame( 1, $this->ok( 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'update', 'ref' => '1', 'set' => array( self::TEXT => 'New' ) ) ) ) )['existing_errors'] );
+	}
+
 	// ----- as Divi does it ------------------------------------------------
 
 	public static function operations_on_a_component(): array {

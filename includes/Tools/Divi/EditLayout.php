@@ -172,7 +172,7 @@ final class EditLayout extends Tool {
 		LayoutInput::check_size( $edit['content'] );
 		Components::check_original( $post, $edit['content'] );
 
-		$checked  = self::validate( $before, $edit['content'], $envelope );
+		$checked  = self::validate( $before, $edit['content'], $envelope, $is_original );
 		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );
 		$plan     = DiviSupport::plan_assets( $envelope, $images, $args, $ctx );
 		$lock     = DiviSupport::lock_warning( $post->ID );
@@ -343,11 +343,12 @@ final class EditLayout extends Tool {
 	 * @param string $before   Content now.
 	 * @param string $after    Content after the edit.
 	 * @param array  $envelope Globals that come with the edit.
+	 * @param bool   $is_original The post is the original of a component.
 	 * @return array{existing_errors: int, warnings: string[]} warnings: only new ones.
 	 * @throws ToolError validation_failed.
 	 */
-	private static function validate( string $before, string $after, array $envelope ): array {
-		$site = LayoutInput::site_globals();
+	private static function validate( string $before, string $after, array $envelope, bool $is_original ): array {
+		$site = LayoutInput::site_globals() + array( 'original' => $is_original );
 		$old  = Validator::validate_content( $before, null, false, $site );
 		foreach ( $envelope['global_colors'] as $color ) {
 			$site['colors'][] = (string) ( $color[0] ?? '' );

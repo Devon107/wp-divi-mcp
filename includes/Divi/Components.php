@@ -362,9 +362,26 @@ final class Components {
 	 */
 	public static function check_unused( \WP_Post $post ): void {
 		$posts = self::is_component( $post ) ? ( self::usage()[ $post->ID ] ?? array() ) : array();
-		if ( $posts ) {
-			throw new ToolError( 'Component "' . $post->post_title . '" (' . $post->ID . ') is used by ' . count( $posts ) . ' post(s), which would lose it: ' . self::names( $posts ) . '. Detach or remove it there first (divi_edit_layout).', 'component_in_use', array( 'total' => count( $posts ) ) );
+		if ( ! $posts ) {
+			return;
 		}
+		$trash = array();
+		$used  = array();
+		foreach ( $posts as $one ) {
+			if ( 'trash' === $one['status'] ) {
+				$trash[] = $one;
+			} else {
+				$used[] = $one;
+			}
+		}
+		$message = 'Component "' . $post->post_title . '" (' . $post->ID . ') is used by ' . count( $posts ) . ' post(s), which would lose it.';
+		if ( $used ) {
+			$message .= ' Used by: ' . self::names( $used ) . '. Detach or remove it there first (divi_edit_layout).';
+		}
+		if ( $trash ) {
+			$message .= ' In the trash: ' . self::names( $trash ) . '. Restore each one (restore_post), detach or remove the component there and trash it again, or ask the user to delete it permanently in WordPress.';
+		}
+		throw new ToolError( $message, 'component_in_use', array( 'total' => count( $posts ) ) );
 	}
 
 	/**
