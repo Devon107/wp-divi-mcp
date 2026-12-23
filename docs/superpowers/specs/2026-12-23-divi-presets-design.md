@@ -84,12 +84,12 @@ The list gives id, name, module or group, whether it is the default, and `preset
 | `confirm_in_use` | Needed to change a preset that is the default, or that published content uses |
 
 - `from` and `set` can be combined: the module's style first, then `set` on top. `from` with `id` replaces the preset's whole style.
-- **Only style goes in.** Text, links, images and other content are left out of `from`, and refused in `set` with the path. The result lists what was left out.
+- **Only style goes in.** That is what Divi's mapping marks as `style`, plus text alignment and color scheme, animation, scroll effects, sticky and background video, which Divi marks as `html` or `script`. Everything else is left out of `from`, and refused in `set` with the path: text, links, images, admin label, id, class, custom attributes, HTML before and after, display conditions, interactions, loops and column widths. The result lists what was left out.
 - With `from`, the style of presets the module already uses is included, so that the new preset looks the same. A module with option group presets is refused with `unsupported_content`, because their values would be lost or duplicated.
 - The source module does not change. The result explains how to assign the new preset to it with `set_preset`.
 - A name already used for that module type is refused. Divi allows it, but Claude and the user could not tell the two apart.
 - A new preset never becomes the default. For the first preset of a module type, `default` stays empty.
-- `attrs` and `styleAttrs` hold the same style, as in the presets Divi's own MCP writes. `renderAttrs` of an edited preset is kept, except the changed paths.
+- `attrs` holds all of it, `styleAttrs` the part mapped as `style`, and `renderAttrs` the part mapped as `html` or `script`. Divi's own converter splits them this way. Divi 5.9 does not animate without `renderAttrs`.
 
 Order: permission, build, confirmation check, dry-run return, backup, read again and compare the hash, write, read back. If the saved preset differs from what was sent, the result has a warning.
 
@@ -145,13 +145,17 @@ New error codes: `presets_changed`, `unknown_preset`, `preset_in_use`, `duplicat
 
 Before the release, the owner tries it on the Divi 5.14 site: create a preset, use it in a draft, open and save it in the Visual Builder.
 
-## To confirm first
+## Confirmed on 2026-12-23
 
-1. That a module type with presets and an empty `default` works in the Visual Builder and on the front end, in 5.21.0 and in 5.9.0. If it does not, the first preset is refused and the user is asked to open the Preset Manager once.
-2. That the style mapping is complete outside the Visual Builder, for the modules the helpers create.
-3. That saving through `GlobalPreset` renders the new style on a page that was already cached.
+Tried on a local site, with presets saved through `GlobalPreset`:
 
-There is no Divi 5.14 copy here. The Divi 5.9.0 on this computer belongs to another project: it is copied for the test and never changed.
+1. An empty `default` works on the front end in 5.21.0 and 5.9.0: modules without a preset do not change. In 5.21.0 the Visual Builder opens and saves the page and keeps the preset. The Visual Builder of 5.9.0 was not tried.
+2. The style mapping is available outside the Visual Builder in both versions, for all ten modules tried.
+3. Editing a preset changes a page that was already cached, in both versions.
+4. **Limit:** in 5.9.0 the text alignment of a preset loses to the default `text-align:start` of the Text module. In 5.21.0 it works. The version that fixed it is unknown, so 5.14 has to be checked.
+5. `prepare_data()` adds `authorId` in 5.21.0 and not in 5.9.0. The read-back check ignores it.
+
+There is no Divi 5.14 copy here. The Divi 5.9.0 used for this is a copy of the one in another project, which was not changed.
 
 ## Left to the builder
 
