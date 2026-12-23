@@ -16,6 +16,14 @@ final class Env {
 
 	const GLOBAL_DATA = '\ET\Builder\Packages\GlobalData\GlobalData';
 
+	const GLOBAL_PRESET = '\ET\Builder\Packages\GlobalData\GlobalPreset';
+
+	const CONVERSION = '\ET\Builder\Packages\Conversion\Conversion';
+
+	const MIGRATION = '\ET\Builder\Migration\Migration';
+
+	const USER_ROLE = '\ET\Builder\Framework\UserRole\UserRole';
+
 	/**
 	 * Divi 5 is loaded (its GlobalData package is available).
 	 *

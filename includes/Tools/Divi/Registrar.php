@@ -32,6 +32,8 @@ final class Registrar {
 			new DiviStatus(),
 			new GetGlobals(),
 			new MergeGlobals(),
+			new ListPresets(),
+			new SavePreset(),
 			new BuildLayout(),
 			new ValidateLayout(),
 			new ApplyLayout(),

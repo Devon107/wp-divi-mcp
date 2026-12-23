@@ -15,6 +15,7 @@ use WPDM\Divi\IconAlign;
 use WPDM\Divi\LayoutEditor;
 use WPDM\Divi\LayoutInput;
 use WPDM\Divi\Loops;
+use WPDM\Divi\Presets;
 use WPDM\Divi\Report;
 use WPDM\Divi\Validator;
 use WPDM\Mcp\Context;
@@ -38,7 +39,7 @@ final class EditLayout extends Tool {
 	}
 
 	public function description(): string {
-		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, and set up loops. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
+		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, set up loops and assign presets. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
 	}
 
 	public function input_schema(): array {
@@ -59,7 +60,7 @@ final class EditLayout extends Tool {
 						'type'        => 'array',
 						'minItems'    => 1,
 						'maxItems'    => LayoutEditor::MAX_OPERATIONS,
-						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop.',
+						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop. set_preset: ref, preset, optional clear_styles.',
 						'items'       => array(
 							'type'                 => 'object',
 							'properties'           => array(
@@ -96,6 +97,15 @@ final class EditLayout extends Tool {
 									'type'        => array( 'object', 'null' ),
 									'description' => implode( ', ', Loops::FIELDS ) . '. null turns the loop off.',
 								),
+								'preset'   => array(
+									'type'        => array( 'string', 'array', 'null' ),
+									'items'       => $string,
+									'description' => 'Preset id from divi_list_presets, or several. null = no preset.',
+								),
+								'clear_styles' => array(
+									'type'        => 'boolean',
+									'description' => 'Remove the module\'s own values that would hide the preset.',
+								),
 							),
 							'required'             => array( 'op', 'ref' ),
 							'additionalProperties' => false,
@@ -130,7 +140,7 @@ final class EditLayout extends Tool {
 		self::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
 		try {
-			$editor   = new LayoutEditor( $before, array( self::class, 'clean_value' ) );
+			$editor   = new LayoutEditor( $before, array( self::class, 'clean_value' ), Presets::lookup() );
 			$envelope = array(
 				'global_colors'    => array(),
 				'global_variables' => array(),
@@ -326,7 +336,8 @@ final class EditLayout extends Tool {
 			'existing_errors' => count( $new->errors ),
 			'warnings'        => array_merge(
 				self::added( $old->warnings, $new->warnings ),
-				self::added( IconAlign::warnings( $before ), IconAlign::warnings( $after ) )
+				self::added( IconAlign::warnings( $before ), IconAlign::warnings( $after ) ),
+				self::added( Presets::missing_warnings( $before ), Presets::missing_warnings( $after ) )
 			),
 		);
 	}

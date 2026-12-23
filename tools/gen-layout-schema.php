@@ -490,6 +490,7 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 			if ( in_array( $name, LayoutTree::LOOPABLE, true ) ) {
 				$props['loop'] = array( '$ref' => '#/$defs/loop' );
 			}
+			$props['preset']           = array( '$ref' => '#/$defs/preset' );
 			$inner['properties']       = $props;
 			$defs[ 'node_' . $name ] = array(
 				'description'          => wpdm_ls_doc( $m->getDocComment() )['summary'],
@@ -761,6 +762,17 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 					'items' => array( '$ref' => '#/$defs/node' ),
 				),
 				'loop'     => wpdm_ls_loop(),
+				'preset'   => array(
+					'description' => 'Divi preset of this module type: an id from divi_list_presets, or a list of ids. It replaces the style options of the helper that it also sets; values in attrs stay and win over the preset.',
+					'anyOf'       => array(
+						array( 'type' => 'string' ),
+						array(
+							'type'     => 'array',
+							'minItems' => 1,
+							'items'    => array( 'type' => 'string' ),
+						),
+					),
+				),
 				'attrs'    => array(
 					'description' => 'Divi attributes deep-merged into the block (raw Divi 5 shape, e.g. {"module": {"decoration": {...}}}). Value helpers are resolved anywhere inside, and may produce the whole object (e.g. {"$module_deco": {...}}).',
 					'type'        => 'object',

@@ -21,12 +21,13 @@ final class LayoutEditor {
 
 	/** Allowed fields per operation, besides op. */
 	const FIELDS = array(
-		'insert'    => array( 'position', 'ref', 'layout', 'markup' ),
-		'update'    => array( 'ref', 'set', 'unset' ),
-		'move'      => array( 'ref', 'position', 'to' ),
-		'duplicate' => array( 'ref', 'position', 'to' ),
-		'remove'    => array( 'ref' ),
-		'set_loop'  => array( 'ref', 'loop' ),
+		'insert'     => array( 'position', 'ref', 'layout', 'markup' ),
+		'update'     => array( 'ref', 'set', 'unset' ),
+		'move'       => array( 'ref', 'position', 'to' ),
+		'duplicate'  => array( 'ref', 'position', 'to' ),
+		'remove'     => array( 'ref' ),
+		'set_loop'   => array( 'ref', 'loop' ),
+		'set_preset' => array( 'ref', 'preset', 'clear_styles' ),
 	);
 
 	const POSITIONS = array( 'before', 'after', 'first_child', 'last_child' );
@@ -61,13 +62,19 @@ final class LayoutEditor {
 	/** @var callable|null fn( string $block_name, mixed $value ): mixed, run on every value of set. */
 	private $clean;
 
+	/** @var callable|null fn( string $module, string $id ): ?array, the attributes of a preset. */
+	private $presets;
+
 	/**
 	 * @param string        $content Block markup.
 	 * @param callable|null $clean   fn( string $block_name, mixed $value ): mixed. Makes the values
 	 *                               of set safe to store; a changed value gives a warning.
+	 * @param callable|null $presets fn( string $module, string $id ): ?array, the attributes of a
+	 *                               preset of the site. Without it, ids are written unchecked.
 	 * @throws EditError unsupported_content.
 	 */
-	public function __construct( string $content, ?callable $clean = null ) {
+	public function __construct( string $content, ?callable $clean = null, ?callable $presets = null ) {
+		$this->presets = $presets;
 		$this->clean = $clean;
 		$this->index = BlockIndex::parse( $content );
 		if ( ! $this->index->nodes() ) {
@@ -172,6 +179,9 @@ final class LayoutEditor {
 				break;
 			case 'set_loop':
 				$this->set_loop( $op, $node, $i );
+				break;
+			case 'set_preset':
+				$this->set_preset( $op, $node, $i );
 				break;
 			case 'remove':
 				$this->check_whole( $node );
@@ -554,20 +564,7 @@ final class LayoutEditor {
 			throw self::argument( 'update needs set {path: value} and/or unset [paths]' );
 		}
 		$this->refuse_component( $node );
-		foreach ( $unset as $path ) {
-			if ( ! is_string( $path ) ) {
-				throw self::argument( 'unset must be a list of attribute paths' );
-			}
-		}
-		$paths = array_merge( array_map( 'strval', array_keys( $set ) ), array_values( $unset ) );
-		sort( $paths, SORT_STRING );
-		foreach ( $paths as $a => $path ) {
-			foreach ( array_slice( $paths, $a + 1 ) as $other ) {
-				if ( 0 === strpos( $other . '.', $path . '.' ) ) {
-					throw self::argument( 'paths overlap: "' . $path . '" and "' . $other . '"; a value replaces everything under its path' );
-				}
-			}
-		}
+		AttrPath::check_list( $set, $unset );
 		$attrs = self::copy( $node['attrs'] );
 		foreach ( $set as $path => $value ) {
 			try {
@@ -584,14 +581,7 @@ final class LayoutEditor {
 			}
 			AttrPath::set( $attrs, (string) $path, $value );
 		}
-		// Last list items first, so every number means the item in the inspected list.
-		usort(
-			$unset,
-			static function ( $a, $b ) {
-				return strnatcmp( $b, $a );
-			}
-		);
-		foreach ( $unset as $path ) {
+		foreach ( AttrPath::last_first( $unset ) as $path ) {
 			if ( ! AttrPath::unset( $attrs, $path ) ) {
 				$this->warnings[] = 'operations[' . $i . ']: ' . $node['ref'] . ' has no ' . $path . ' to unset';
 			}
@@ -639,6 +629,95 @@ final class LayoutEditor {
 			'i'  => $i,
 			'at' => $node['start'],
 		);
+	}
+
+	/**
+	 * Make a module use presets, or none.
+	 *
+	 * @param array $op   Operation.
+	 * @param array $node Block.
+	 * @param int   $i    Index of the operation.
+	 * @return void
+	 * @throws EditError invalid_argument, unknown_preset, component_instance.
+	 */
+	private function set_preset( array $op, array $node, int $i ): void {
+		$clear = $op['clear_styles'] ?? false;
+		$ids   = Presets::input( $op['preset'] ?? null );
+		if ( ! array_key_exists( 'preset', $op ) || ( null !== $op['preset'] && ! $ids ) || ! is_bool( $clear ) ) {
+			throw self::argument( 'set_preset needs preset: an id from divi_list_presets, a list of ids, or null for none; clear_styles is true or false' );
+		}
+		if ( $clear && ! $ids ) {
+			throw self::argument( 'clear_styles needs a preset: it removes the values that the preset sets' );
+		}
+		$this->refuse_component( $node );
+		$at    = 'operations[' . $i . ']: ' . $node['ref'];
+		$attrs = self::copy( $node['attrs'] );
+		if ( $ids ) {
+			$hidden = $this->own_values( $node, $attrs, $ids );
+			foreach ( $clear ? $hidden : array() as $path ) {
+				self::prune( $attrs, $path );
+			}
+			if ( $hidden && ! $clear ) {
+				$this->warnings[] = $at . ' has ' . count( $hidden ) . ' value(s) of its own that win over the preset. Pass clear_styles=true to remove them.';
+			}
+			$attrs->modulePreset = $ids;
+		} elseif ( isset( $attrs->modulePreset ) ) {
+			unset( $attrs->modulePreset );
+			$this->warnings[] = $at . ' lost the style of its preset. It now shows its own values and the default preset of its type, if there is one.';
+		} else {
+			$this->warnings[] = $at . ' has no preset to remove';
+		}
+		$this->write_attrs( $node, $attrs );
+		$this->touched[] = array(
+			'op' => $op['op'],
+			'i'  => $i,
+			'at' => $node['start'],
+		);
+	}
+
+	/**
+	 * Paths of a block's own values that some presets set too.
+	 *
+	 * @param array     $node  Block.
+	 * @param \stdClass $attrs Its attributes.
+	 * @param string[]  $ids   Preset ids.
+	 * @return string[]
+	 * @throws EditError unknown_preset.
+	 */
+	private function own_values( array $node, \stdClass $attrs, array $ids ): array {
+		$module = Presets::owner( $node['name'], (array) json_decode( (string) $node['raw'], true ) );
+		$paths  = array();
+		foreach ( $this->presets ? $ids : array() as $id ) {
+			$preset = ( $this->presets )( $module, $id );
+			if ( null === $preset ) {
+				throw new EditError( 'This site has no ' . $module . ' preset with id "' . $id . '". divi_list_presets with module="' . $module . '" gives the ids.', 'unknown_preset', array( 'id' => $id ) );
+			}
+			$paths = array_merge( $paths, PresetStyle::paths( $preset ) );
+		}
+		return array_values(
+			array_filter(
+				array_unique( $paths ),
+				static function ( $path ) use ( $attrs ) {
+					return null !== AttrPath::get( $attrs, $path );
+				}
+			)
+		);
+	}
+
+	/**
+	 * Remove a value and the objects this leaves empty.
+	 *
+	 * @param \stdClass $attrs Attributes, changed in place.
+	 * @param string    $path  Path of the value.
+	 * @return void
+	 */
+	private static function prune( \stdClass $attrs, string $path ): void {
+		do {
+			AttrPath::unset( $attrs, $path );
+			$end    = strrpos( $path, '.' );
+			$path   = false === $end ? '' : substr( $path, 0, $end );
+			$parent = '' === $path ? null : AttrPath::get( $attrs, $path );
+		} while ( $parent instanceof \stdClass && ! get_object_vars( $parent ) );
 	}
 
 	/**

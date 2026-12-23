@@ -698,4 +698,82 @@ JSON;
 			$this->fail( 'accepted ' . json_encode( $bad ) );
 		}
 	}
+
+	// ----- preset ----------------------------------------------------------
+
+	private static function with_preset( array $node, ?array $presets = null ): Block {
+		$lookup = null === $presets ? null : static function ( string $module, string $id ) use ( $presets ) {
+			return $presets[ $module ][ $id ] ?? null;
+		};
+		return LayoutTree::build( array( 'blocks' => array( $node ) ), isset( $node['section'] ) ? null : 'divi/column', $lookup )['blocks'][0];
+	}
+
+	public function test_a_preset_wins_over_the_helper_but_not_over_attrs() {
+		$size    = array( 'icon' => array( 'advanced' => array( 'size' => array( 'desktop' => array( 'value' => '10px' ) ), 'color' => array( 'desktop' => array( 'value' => '#111111' ) ) ) ) );
+		$presets = array( 'divi/icon' => array( 'p1' => $size ) );
+		$plain   = self::with_preset( array( 'icon' => array( 'icon_value' => 'check', 'size' => '40px', 'color' => '#ff0000' ) ) );
+		$this->assertSame( '40px', $plain->attrs['icon']['advanced']['size']['desktop']['value'] );
+
+		$block = self::with_preset( array( 'icon' => array( 'icon_value' => 'check', 'size' => '40px', 'color' => '#ff0000', 'preset' => 'p1' ) ), $presets );
+		$this->assertSame( array( 'p1' ), $block->attrs['modulePreset'] );
+		$this->assertArrayNotHasKey( 'size', $block->attrs['icon']['advanced'] ?? array() );
+		$this->assertArrayNotHasKey( 'color', $block->attrs['icon']['advanced'] ?? array() );
+		$this->assertSame( $plain->attrs['icon']['innerContent'], $block->attrs['icon']['innerContent'] );
+		$this->assertSame( $plain->attrs['builderVersion'], $block->attrs['builderVersion'] );
+
+		$own = array( 'icon' => array( 'advanced' => array( 'size' => array( 'desktop' => array( 'value' => '99px' ) ) ) ) );
+		$block = self::with_preset( array( 'icon' => array( 'icon_value' => 'check', 'size' => '40px', 'preset' => array( 'p1' ), 'attrs' => $own ) ), $presets );
+		$this->assertSame( '99px', $block->attrs['icon']['advanced']['size']['desktop']['value'] );
+	}
+
+	public function test_a_stack_of_presets() {
+		$value   = static function ( array $value ) {
+			return array( 'icon' => array( 'advanced' => array_map( static function ( $v ) { return array( 'desktop' => array( 'value' => $v ) ); }, $value ) ) );
+		};
+		$presets = array( 'divi/icon' => array( 'a' => $value( array( 'size' => '1px' ) ), 'b' => $value( array( 'color' => '#222222' ) ) ) );
+		$icon    = array( 'icon_value' => 'check', 'size' => '40px', 'color' => '#ff0000' );
+		$block   = self::with_preset( array( 'icon' => $icon + array( 'preset' => array( 'a', 'b' ) ) ), $presets );
+		$this->assertSame( array( 'a', 'b' ), $block->attrs['modulePreset'] );
+		$this->assertStringNotContainsString( '40px', json_encode( $block->attrs ) );
+		$this->assertStringNotContainsString( '#ff0000', json_encode( $block->attrs ) );
+		$one = self::with_preset( array( 'icon' => $icon + array( 'preset' => 'a' ) ), $presets );
+		$this->assertStringContainsString( '#ff0000', json_encode( $one->attrs ) );
+		// An unknown id, or no list of presets: the helper's own style stays.
+		foreach ( array( $presets, null ) as $known ) {
+			$block = self::with_preset( array( 'icon' => $icon + array( 'preset' => 'f' ) ), $known );
+			$this->assertSame( array( 'f' ), $block->attrs['modulePreset'] );
+			$this->assertStringContainsString( '40px', json_encode( $block->attrs ) );
+		}
+	}
+
+	public function test_a_fullwidth_section_has_its_own_presets() {
+		$asked = array();
+		foreach ( array( array(), array( 'kind' => 'fullwidth' ) ) as $kind ) {
+			LayoutTree::build(
+				array( 'blocks' => array( array( 'section' => $kind + array( 'children' => array(), 'preset' => 'x' ) ) ) ),
+				null,
+				static function ( string $module ) use ( &$asked ) {
+					$asked[] = $module;
+					return null;
+				}
+			);
+		}
+		$this->assertSame( array( 'divi/section', 'divi/fullwidth-section' ), $asked );
+	}
+
+	public function test_bad_presets() {
+		$text = static function ( $preset ) {
+			return array( 'text' => array( 'html' => '<p>x</p>', 'preset' => $preset ) );
+		};
+		$bad = array( $text( '' ), $text( array() ), $text( null ), $text( 5 ), $text( array( 'a', '' ) ), $text( array( 'x' => 'a' ) ), array( 'pattern' => 'body_text', 'args' => array( 'html' => 'x', 'preset' => 'a' ) ) );
+		foreach ( $bad as $node ) {
+			try {
+				self::with_preset( $node );
+			} catch ( LayoutError $e ) {
+				$this->assertStringContainsString( 'preset', $e->getMessage() );
+				continue;
+			}
+			$this->fail( 'accepted ' . json_encode( $node ) );
+		}
+	}
 }

@@ -107,6 +107,7 @@ Todo se hace en **Ajustes → Divi MCP**:
 - Para modificar una página que ya está publicada, programada o privada, Claude tiene que pedir confirmación explícita (`confirm_published`), también para cambiar el contenido de una entrada o página publicada con `update_post`. Los diseños nuevos van siempre a un borrador.
 - Para cambiar la plantilla por defecto del sitio (la cabecera y el pie de todo el sitio) también hace falta una confirmación expresa (`confirm_default_template`).
 - Para cambiar, restaurar o borrar cualquier otra plantilla del Theme Builder que esté activa y asignada a alguna parte del sitio (`use_on`), hace falta `confirm_live_template`. Si falta, Claude recibe un error que dice en qué páginas está en uso la plantilla.
+- Para cambiar un preset de Divi que ya se usa en contenido publicado, o que es el predeterminado, hace falta `confirm_in_use`: el cambio se ve al momento en todos los módulos que lo usan.
 
 Claude debería preguntarte antes de usar cualquiera de estas confirmaciones. Si no quieres que las use, dilo al empezar la conversación.
 
@@ -118,7 +119,7 @@ Claude debería preguntarte antes de usar cualquiera de estas confirmaciones. Si
 - **Prefiere un usuario editor a un administrador** cuando no necesites que Claude toque los ajustes globales ni las opciones del tema. Con un usuario editor, estas herramientas ni siquiera aparecen, porque requieren permisos de administrador:
   - ajustes del sitio: `get_options`, `update_options`;
   - menús: `list_menus`, `get_menu`, `update_menu_items`;
-  - globales y Theme Builder de Divi: `divi_get_globals`, `divi_merge_globals` y las cuatro herramientas de plantillas del Theme Builder.
+  - globales, presets y Theme Builder de Divi: `divi_get_globals`, `divi_merge_globals`, `divi_list_presets`, `divi_save_preset` y las cuatro herramientas de plantillas del Theme Builder.
 
   Con un editor siguen disponibles el contenido, los medios, los términos, los comentarios y las herramientas de páginas de Divi (`divi_create_page`, `divi_apply_layout`, `divi_edit_layout`, `divi_export_page` y similares). Dos matices: `divi_list_backups` solo muestra copias de las páginas que ese usuario puede editar (las copias de plantillas del Theme Builder requieren permisos de administrador), y un diseño que añada o cambie colores o variables globales se rechaza para un editor salvo que se aplique sin sincronizar los globales.
 - **HTTPS es obligatorio.** Sin HTTPS el endpoint rechaza las peticiones, y la pantalla de ajustes te lo indica.

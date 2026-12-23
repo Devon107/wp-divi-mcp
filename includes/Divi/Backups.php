@@ -20,7 +20,7 @@ final class Backups {
 
 	const POST_TYPE = 'wpdm_backup';
 
-	const KINDS = array( 'post_content', 'globals', 'theme_builder' );
+	const KINDS = array( 'post_content', 'globals', 'theme_builder', 'presets' );
 
 	/** Backups kept per (source_id, kind). */
 	const KEEP = 20;
@@ -74,7 +74,7 @@ final class Backups {
 	/**
 	 * Save a backup, then prune old ones of the same (source_id, kind).
 	 *
-	 * @param string $kind             post_content|globals|theme_builder.
+	 * @param string $kind             post_content|globals|theme_builder|presets.
 	 * @param int    $source_id        Source post id (0 for site-wide data).
 	 * @param string $content          Raw content, stored byte-exact.
 	 * @param array  $meta             Extra data (stored as JSON).

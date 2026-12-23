@@ -1,7 +1,7 @@
 # Changing part of a Divi page
 
 `divi_edit_layout` inserts, changes, moves, duplicates and removes sections, rows and modules, and
-sets up loops. You send only the change; the rest of the page stays byte for byte the same. Use
+sets up loops and assigns presets. You send only the change; the rest of the page stays byte for byte the same. Use
 `divi_apply_layout` only for a new page or a full redesign.
 
 ## 1. Steps
@@ -134,6 +134,21 @@ turns the loop off.
 An empty value (`{}` or `[]`) clears a filter. A loop cannot be inside another loop. Loops over
 terms, users or other sources cannot be changed with `set_loop`.
 
+### `set_preset`
+Makes a module use a Divi preset: an id from `divi_list_presets`, a list of ids, or `null` for none.
+`clear_styles: true` removes the module's own values that would hide the preset. The preset must be
+for that module type. More in `divi://guide/presets`.
+
+```json
+{
+  "post_id": 12,
+  "base_hash": "<content_hash>",
+  "operations": [
+    {"op": "set_preset", "ref": "1.1.1.1", "preset": "<preset_id>", "clear_styles": true}
+  ]
+}
+```
+
 ## 4. Loop fields
 
 Inside a looped block, `$loop_field` writes a value of the current post. It works in `layout` and
@@ -211,6 +226,7 @@ Every error leaves the page as it was, and names the operation when one is to bl
 | `invalid_position` | That block cannot go there, or a column would have to change. Follow the message |
 | `conflicting_operations` | Two operations concern the same block. Use separate calls |
 | `component_instance` | The block belongs to a component. Tell the user: a change there affects every page that uses it |
+| `unknown_preset` | The site has no preset with that id for that module type. See `divi_list_presets` |
 | `unsupported_content` | Not a Divi 5 page, damaged markup, a nested loop, or a loop over something other than posts |
 | `invalid_layout`, `invalid_argument` | A mistake in `layout`, a path or a field; the message has its place |
 | `validation_failed` (`data.errors`) | The edit would add errors. Errors the page already had do not block; `existing_errors` counts them |

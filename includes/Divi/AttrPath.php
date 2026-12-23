@@ -98,6 +98,48 @@ final class AttrPath {
 	}
 
 	/**
+	 * Refuse set and unset lists that are not lists of separate paths.
+	 *
+	 * @param array $set   {path: value}.
+	 * @param array $unset Paths.
+	 * @return void
+	 * @throws EditError invalid_argument.
+	 */
+	public static function check_list( array $set, array $unset ): void {
+		foreach ( $unset as $path ) {
+			if ( ! is_string( $path ) ) {
+				throw new EditError( 'unset must be a list of attribute paths.', 'invalid_argument' );
+			}
+		}
+		$paths = array_merge( array_map( 'strval', array_keys( $set ) ), array_values( $unset ) );
+		sort( $paths, SORT_STRING );
+		foreach ( $paths as $a => $path ) {
+			foreach ( array_slice( $paths, $a + 1 ) as $other ) {
+				if ( 0 === strpos( $other . '.', $path . '.' ) ) {
+					throw new EditError( 'paths overlap: "' . $path . '" and "' . $other . '"; a value replaces everything under its path.', 'invalid_argument' );
+				}
+			}
+		}
+	}
+
+	/**
+	 * Order for unsetting paths: last list items first, so every number means the item in the
+	 * original list.
+	 *
+	 * @param string[] $paths Paths.
+	 * @return string[]
+	 */
+	public static function last_first( array $paths ): array {
+		usort(
+			$paths,
+			static function ( $a, $b ) {
+				return strnatcmp( $b, $a );
+			}
+		);
+		return $paths;
+	}
+
+	/**
 	 * @param string $path Path.
 	 * @return string[]
 	 * @throws EditError invalid_argument.

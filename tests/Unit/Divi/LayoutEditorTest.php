@@ -488,4 +488,66 @@ class LayoutEditorTest extends TestCase {
 		}
 		$this->assertSame( array(), self::edit( $page, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1 ) ) )['warnings'] );
 	}
+
+	// ----- set_preset ------------------------------------------------------
+
+	const STYLED = '<!-- wp:divi/section --><!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"Hi"}},"decoration":{"bodyFont":{"body":{"font":{"desktop":{"value":{"size":"20px","color":"#111111"}}}}}}},"empty":{},"modulePreset":"old"} /--><!-- wp:divi/text {"a":{}} /--><!-- /wp:divi/section -->';
+
+	private static function preset( string $ref, $preset, array $more = array() ): array {
+		return array( 'op' => 'set_preset', 'ref' => $ref, 'preset' => $preset ) + $more;
+	}
+
+	private static function preset_edit( string $content, array ...$operations ): array {
+		$font   = array( 'content' => array( 'decoration' => array( 'bodyFont' => array( 'body' => array( 'font' => array( 'desktop' => array( 'value' => array( 'size' => '30px' ) ) ) ) ) ) ) );
+		$color  = array( 'content' => array( 'decoration' => array( 'bodyFont' => array( 'body' => array( 'font' => array( 'desktop' => array( 'value' => array( 'color' => '#222222' ) ) ) ) ) ) ) );
+		$lookup = static function ( string $module, string $id ) use ( $font, $color ) {
+			return array( 'divi/text' => array( 'size' => $font, 'color' => $color ) )[ $module ][ $id ] ?? null;
+		};
+		return ( new LayoutEditor( $content, null, $lookup ) )->apply( $operations );
+	}
+
+	public function test_set_preset() {
+		$out = self::preset_edit( self::STYLED, self::preset( '1.1', 'size' ) );
+		$this->assertSame( str_replace( '"modulePreset":"old"', '"modulePreset":["size"]', self::STYLED ), $out['content'] );
+		$this->assertSame( array( array( 'op' => 'set_preset', 'ref' => '1.1', 'name' => 'divi/text' ) ), $out['touched'] );
+		$this->assertCount( 1, $out['warnings'] );
+		$this->assertStringContainsString( '1 value', $out['warnings'][0] );
+		$this->assertStringContainsString( 'clear_styles', $out['warnings'][0] );
+
+		$out = self::preset_edit( self::STYLED, self::preset( '1.1', array( 'size', 'color' ), array( 'clear_styles' => true ) ), self::preset( '1.2', array( 'size' ) ) );
+		$this->assertSame( '<!-- wp:divi/section --><!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"Hi"}}},"empty":{},"modulePreset":["size","color"]} /--><!-- wp:divi/text {"a":{},"modulePreset":["size"]} /--><!-- /wp:divi/section -->', $out['content'] );
+		$this->assertSame( array(), $out['warnings'] );
+	}
+
+	public function test_remove_the_preset() {
+		$out = self::preset_edit( self::STYLED, self::preset( '1.1', null ), self::preset( '1.2', null ) );
+		$this->assertSame( str_replace( ',"modulePreset":"old"', '', self::STYLED ), $out['content'] );
+		$this->assertCount( 2, $out['warnings'] );
+		$this->assertStringContainsString( 'default preset', $out['warnings'][0] );
+		$this->assertStringContainsString( 'has no preset', $out['warnings'][1] );
+	}
+
+	public function test_set_preset_refusals() {
+		$cases = array(
+			array( 'unknown_preset', self::STYLED, self::preset( '1.1', 'nope' ) ),
+			array( 'unknown_preset', self::STYLED, self::preset( '1', 'size' ) ), // For another module type.
+			array( 'unknown_preset', self::STYLED, self::preset( '1.1', array( 'size', 'nope' ) ) ),
+			array( 'invalid_argument', self::STYLED, array( 'op' => 'set_preset', 'ref' => '1.1' ) ),
+			array( 'invalid_argument', self::STYLED, self::preset( '1.1', array() ) ),
+			array( 'invalid_argument', self::STYLED, self::preset( '1.1', 5 ) ),
+			array( 'invalid_argument', self::STYLED, self::preset( '1.1', null, array( 'clear_styles' => true ) ) ),
+			array( 'invalid_argument', self::STYLED, self::preset( '1.1', 'size', array( 'clear_styles' => 'yes' ) ) ),
+			array( 'conflicting_operations', self::STYLED, self::preset( '1.1', 'size' ), array( 'op' => 'update', 'ref' => '1.1', 'set' => array( 'x' => 1 ) ) ),
+			array( 'component_instance', '<!-- wp:divi/global-layout {"globalModule":"9","blockName":"divi/text"} --><!-- wp:divi/text /--><!-- /wp:divi/global-layout -->', self::preset( '1.1', 'size' ) ),
+		);
+		foreach ( $cases as $case ) {
+			try {
+				self::preset_edit( $case[1], ...array_slice( $case, 2 ) );
+			} catch ( EditError $e ) {
+				$this->assertSame( $case[0], $e->error_code(), $e->getMessage() );
+				continue;
+			}
+			$this->fail( 'accepted ' . json_encode( $case ) );
+		}
+	}
 }
