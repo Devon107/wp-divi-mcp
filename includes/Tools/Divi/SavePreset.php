@@ -134,6 +134,7 @@ final class SavePreset extends Tool {
 			}
 		}
 		$map      = Presets::map( $module );
+		$current  = $current ? Presets::up_to_date( $current, $module ) : null;
 		$name     = self::preset_name( $args['name'] ?? $current['name'] ?? '', $module, $args['id'] ?? null, isset( $args['name'] ) );
 		$warnings = array();
 		$left_out = array();
@@ -258,7 +259,7 @@ final class SavePreset extends Tool {
 		if ( $node['component'] ) {
 			throw new ToolError( 'Block ' . $node['ref'] . ' is an instance of a Divi component (global item); its style belongs to the component.', 'component_instance' );
 		}
-		$attrs  = (array) json_decode( (string) $node['raw'], true );
+		$attrs  = self::shown_attrs( $content, $node );
 		$module = Presets::owner( $node['name'], $attrs );
 		$data   = Presets::read();
 		$items  = $data['module'][ $module ]['items'] ?? array();
@@ -267,6 +268,9 @@ final class SavePreset extends Tool {
 		$groups = array( $attrs['groupPreset'] ?? array() );
 		foreach ( $used as $id ) {
 			$groups[] = $items[ $id ]['groupPresets'] ?? array();
+			if ( isset( $items[ $id ] ) ) {
+				$data['module'][ $module ]['items'][ $id ] = Presets::up_to_date( $items[ $id ], $module );
+			}
 		}
 		foreach ( $groups as $group ) {
 			foreach ( (array) $group as $entry ) {
@@ -289,6 +293,27 @@ final class SavePreset extends Tool {
 			'module' => $module,
 			'attrs'  => $attrs,
 		);
+	}
+
+	/**
+	 * Attributes of a module as Divi shows them: it converts the values of pages saved by an older
+	 * version each time, and a preset with those values would not be converted.
+	 *
+	 * @param string $content Content of the page.
+	 * @param array  $node    The module, from BlockIndex.
+	 * @return array
+	 * @throws ToolError unsupported_content.
+	 */
+	private static function shown_attrs( string $content, array $node ): array {
+		if ( class_exists( Env::MIGRATION ) ) {
+			$index = BlockIndex::parse( $content );
+			$shown = BlockIndex::parse( call_user_func( array( Env::MIGRATION, 'get_instance' ) )->migrate_content_block( $content ) );
+			if ( array_column( $index->nodes(), 'name', 'ref' ) !== array_column( $shown->nodes(), 'name', 'ref' ) ) {
+				throw new ToolError( 'This page was saved by an older Divi, which now shows it with another structure. Open and save it in the Visual Builder, then try again.', 'unsupported_content' );
+			}
+			$node = $shown->node( $node['ref'] );
+		}
+		return (array) json_decode( (string) $node['raw'], true );
 	}
 
 	/**

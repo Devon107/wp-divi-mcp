@@ -20,6 +20,8 @@ final class Env {
 
 	const CONVERSION = '\ET\Builder\Packages\Conversion\Conversion';
 
+	const MIGRATION = '\ET\Builder\Migration\Migration';
+
 	const USER_ROLE = '\ET\Builder\Framework\UserRole\UserRole';
 
 	/**

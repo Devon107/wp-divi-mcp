@@ -18,6 +18,9 @@ namespace WPDM\Divi;
  */
 final class PresetStyle {
 
+	/** Empty lists that Divi keeps, because they cancel the value of a larger screen. */
+	const EMPTY_VALUES = '/(^|\.)(font\.[^.]+\.[^.]+\.style|sizing\.[^.]+\.[^.]+\.size|layout\.[^.]+\.value\.(loopLayoutRules|gridOffsetRules)\.rules|decoration\.background\.[^.]+\.[^.]+\.(mask|pattern)\.transform)$/';
+
 	/**
 	 * Settings that look like style to a person, although Divi applies them with HTML or scripts:
 	 * text and module alignment, light or dark text, animation, scroll effects, sticky position
@@ -63,7 +66,8 @@ final class PresetStyle {
 	}
 
 	/**
-	 * Paths of the values in some attributes. A list is one value; empty objects have none.
+	 * Paths of the values in some attributes. A list is one value; empty objects have none, and
+	 * neither do empty lists, except the ones in EMPTY_VALUES.
 	 *
 	 * @param array $attrs Attributes.
 	 * @return string[]
@@ -199,6 +203,9 @@ final class PresetStyle {
 		foreach ( $node as $key => $value ) {
 			$path = array_merge( $keys, array( (string) $key ) );
 			if ( array() === $value ) {
+				if ( preg_match( self::EMPTY_VALUES, implode( '.', $path ) ) ) {
+					$out[] = array( $path, $value );
+				}
 				continue;
 			}
 			if ( is_array( $value ) && array_values( $value ) !== $value ) {

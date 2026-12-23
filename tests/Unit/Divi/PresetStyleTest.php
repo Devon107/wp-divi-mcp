@@ -177,4 +177,15 @@ class PresetStyleTest extends WP_UnitTestCase {
 		$out = PresetStyle::update( $current, $box( '10px' ), self::map() );
 		$this->assertSame( array( 'attrs' => $box( '10px' ), 'styleAttrs' => $box( '10px' ), 'renderAttrs' => array() ), $out );
 	}
+
+	/** Divi keeps these empty lists: they cancel the value of a larger screen. */
+	public function test_empty_lists_that_cancel_a_value_are_values() {
+		$font  = static function ( $phone ) {
+			return array( 'title' => array( 'decoration' => array( 'font' => array( 'font' => array( 'desktop' => array( 'value' => array( 'style' => array( 'bold' ) ) ), 'phone' => array( 'value' => array( 'style' => $phone, 'junk' => array() ) ) ) ) ) ) );
+		};
+		$paths = array( 'title.decoration.font.font.desktop.value.style', 'title.decoration.font.font.phone.value.style' );
+		$this->assertSame( $paths, PresetStyle::paths( $font( array() ) ) );
+		$this->assertSame( array( $paths[1] ), PresetStyle::changes( $font( array( 'bold' ) ), $font( array() ) ) );
+		$this->assertSame( array( 'module.decoration.sizing.phone.value.size' ), PresetStyle::paths( array( 'module' => array( 'decoration' => array( 'sizing' => array( 'phone' => array( 'value' => array( 'size' => array() ) ) ) ) ) ) ) );
+	}
 }

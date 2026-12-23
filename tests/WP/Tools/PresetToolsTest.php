@@ -80,7 +80,7 @@ class PresetToolsTest extends WP_UnitTestCase {
 	}
 
 	private static function html( string $html, array $attrs = array() ): string {
-		return '<!-- wp:divi/text ' . D5::encode_attrs( D5::merge( array( 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => $html ) ) ) ), $attrs ) ) . ' /-->';
+		return '<!-- wp:divi/text ' . D5::encode_attrs( D5::merge( array( 'builderVersion' => ET_BUILDER_VERSION, 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => $html ) ) ) ), $attrs ) ) . ' /-->';
 	}
 
 	private static function page( string $modules, string $status = 'draft' ): int {
@@ -414,6 +414,81 @@ class PresetToolsTest extends WP_UnitTestCase {
 		foreach ( array( null, array(), array( 'module' => array(), 'group' => array() ) ) as $empty ) {
 			$this->assertSame( array(), self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'portability' => array( 'presets' => $empty ) + $doc ) )['report']['warnings'] ) );
 		}
+	}
+
+	// ----- found in review -------------------------------------------------
+
+	public function test_an_empty_font_style_on_phones_is_kept() {
+		$font = 'content.decoration.bodyFont.body.font';
+		$out  = $this->ok( 'divi_save_preset', array( 'name' => 'Bold', 'module' => 'divi/text', 'set' => array( $font . '.desktop.value.style' => array( 'bold' ), $font . '.phone.value.style' => array() ) ) );
+		$this->assertContains( $font . '.phone.value.style', $out['changed'] );
+		$this->assertSame( array(), $out['warnings'] );
+		$this->assertSame( array(), self::stored( $out['id'] )['styleAttrs']['content']['decoration']['bodyFont']['body']['font']['phone']['value']['style'] );
+	}
+
+	/** Extra and the Divi Builder plugin store the presets under another option name. */
+	public function test_uses_the_option_of_the_active_product() {
+		global $shortname;
+		$before    = $shortname;
+		$shortname = 'extra';
+		try {
+			$first = $this->create( 'First' );
+			self::forget();
+			$second = $this->create( 'Second' );
+			self::forget();
+			$this->assertSame( array( $first, $second ), array_keys( GlobalPreset::get_data()['module']['divi/text']['items'] ) );
+		} finally {
+			$shortname = $before;
+			self::forget();
+		}
+	}
+
+	public function test_modules_of_other_plugins_count_as_usage() {
+		$id = $this->create();
+		self::page( '<!-- wp:acme/card {"modulePreset":["' . $id . '"]} /-->', 'publish' );
+		$this->assertSame( 1, Presets::usage( $id )['total'] );
+		$this->assertNotNull( Presets::needs_confirmation( $id ) );
+	}
+
+	public function test_component_instances_count_as_usage() {
+		$id     = $this->create();
+		$markup = '<!-- wp:divi/global-layout {"globalModule":"9","blockName":"divi/text","localAttrs":{"localAttrs":{"modulePreset":["%s"]}}} /-->';
+		self::page( sprintf( $markup, $id ), 'publish' );
+		$this->assertNotNull( Presets::needs_confirmation( $id ) );
+		$this->assertSame( array(), Presets::missing_warnings( sprintf( $markup, $id ) ) );
+		$this->assertCount( 1, Presets::missing_warnings( sprintf( $markup, 'gone' ) ) );
+	}
+
+	public function test_a_preset_inside_a_used_preset_needs_confirmation() {
+		$id   = $this->create();
+		$data = Presets::read();
+		$data['module']['divi/text']['items'][ $id ]['groupPresets'] = array( 'designText' => array( 'groupName' => 'divi/font', 'presetId' => array( 'g1' ) ) );
+		$data['group']['divi/font'] = array( 'default' => '', 'items' => array( 'g1' => array( 'id' => 'g1', 'name' => 'G', 'type' => 'group', 'groupName' => 'divi/font' ) ) );
+		GlobalPreset::save_data( $data );
+		$this->assertNull( Presets::needs_confirmation( 'g1' ) );
+		self::page( self::html( 'x', array( 'modulePreset' => array( $id ) ) ), 'publish' );
+		$this->assertStringContainsString( 'published', (string) Presets::needs_confirmation( 'g1' ) );
+	}
+
+	/** Old pages keep old values that Divi converts when it shows them. */
+	public function test_from_an_old_page_takes_the_style_that_divi_shows() {
+		$page  = self::page( self::html( 'x', array( 'builderVersion' => '5.7.0' ) + self::font( array( 'size' => '20px', 'style' => array( 'capitalize' ) ) ) ) );
+		$shown = \ET\Builder\Migration\Migration::get_instance()->migrate_content_block( self::raw( $page ) );
+		$style = WPDM\Divi\BlockIndex::parse( $shown )->node( '1.1.1.1' )['attrs']->content->decoration->bodyFont->body->font->desktop->value->style;
+		$this->assertNotSame( array( 'capitalize' ), $style );
+		$id = $this->ok( 'divi_save_preset', array( 'name' => 'Old', 'from' => self::from( $page ) ) )['id'];
+		$this->assertSame( $style, self::stored( $id )['attrs']['content']['decoration']['bodyFont']['body']['font']['desktop']['value']['style'] );
+	}
+
+	public function test_editing_an_old_preset_brings_it_up_to_date() {
+		$id   = $this->create( 'Old', array( self::FONT . '.style' => array( 'capitalize' ) ) );
+		$data = Presets::read();
+		$data['module']['divi/text']['items'][ $id ]['version'] = '5.7.0';
+		GlobalPreset::save_data( $data );
+		$this->ok( 'divi_save_preset', array( 'id' => $id, 'presets_hash' => Presets::hash(), 'set' => array( self::FONT . '.size' => '9px' ) ) );
+		$item = self::stored( $id );
+		$this->assertSame( ET_BUILDER_VERSION, $item['version'] );
+		$this->assertNotSame( array( 'capitalize' ), $item['attrs']['content']['decoration']['bodyFont']['body']['font']['desktop']['value']['style'] );
 	}
 
 	// ----- guide -----------------------------------------------------------

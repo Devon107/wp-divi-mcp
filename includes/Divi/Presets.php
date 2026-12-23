@@ -24,9 +24,6 @@ defined( 'ABSPATH' ) || exit;
  */
 final class Presets {
 
-	/** Option that holds the presets. */
-	const OPTION = 'et_divi_builder_global_presets_d5';
-
 	/** Posts listed by usage(); the total counts all of them. */
 	const MAX_POSTS = 50;
 
@@ -44,15 +41,50 @@ final class Presets {
 	 */
 	public static function read(): array {
 		self::api();
-		wp_cache_delete( self::OPTION, 'options' );
+		$option = self::option();
+		wp_cache_delete( $option, 'options' );
 		wp_cache_delete( 'alloptions', 'options' );
-		$data = maybe_unserialize( get_option( self::OPTION, array() ) );
+		$data = maybe_unserialize( get_option( $option, array() ) );
 		$data = is_array( $data ) ? $data : array();
 		$out  = array(
 			'module' => is_array( $data['module'] ?? null ) ? $data['module'] : array(),
 			'group'  => is_array( $data['group'] ?? null ) ? $data['group'] : array(),
 		);
 		return $out + $data;
+	}
+
+	/**
+	 * Option that holds the presets: Divi names it after the active product (the Divi theme, Extra
+	 * or the Divi Builder plugin).
+	 */
+	private static function option(): string {
+		global $shortname;
+		$product = function_exists( 'et_is_builder_plugin_active' ) && et_is_builder_plugin_active() ? 'divi_builder_plugin' : $shortname;
+		return 'et_' . $product . '_builder_global_presets_d5';
+	}
+
+	/**
+	 * A preset with its values in the format of this version of Divi, as Divi converts them when it
+	 * uses the preset.
+	 *
+	 * @param array  $item   Preset.
+	 * @param string $module Module type.
+	 * @return array
+	 */
+	public static function up_to_date( array $item, string $module ): array {
+		if ( ! class_exists( Env::MIGRATION ) ) {
+			return $item;
+		}
+		$migration = call_user_func( array( Env::MIGRATION, 'get_instance' ) );
+		if ( $migration->preset_item_needs_migration( $item ) ) {
+			$item            = $migration->migrate_preset_item( $item, $module );
+			$item['version'] = self::version();
+		}
+		return $item;
+	}
+
+	private static function version(): string {
+		return defined( 'ET_BUILDER_VERSION' ) ? ET_BUILDER_VERSION : (string) Env::divi_version();
 	}
 
 	/**
@@ -205,7 +237,7 @@ final class Presets {
 			$at     = 'content line ' . ( 1 + substr_count( $content, "\n", 0, $ref['start'] ) ) . ' ' . $ref['name'] . ': preset "' . $ref['id'] . '" ';
 			if ( ! $owners ) {
 				$out[] = $at . 'is not on this site';
-			} elseif ( 'module' === $ref['type'] && ! in_array( $ref['owner'], $owners, true ) ) {
+			} elseif ( 'module' === $ref['type'] && '' !== $ref['owner'] && ! in_array( $ref['owner'], $owners, true ) ) {
 				$out[] = $at . 'is for ' . $owners[0] . ', so it does nothing here';
 			}
 		}
@@ -220,7 +252,19 @@ final class Presets {
 	 * @return array{total: int, posts: array[], presets: string[]} At most MAX_POSTS posts.
 	 */
 	public static function usage( string $id ): array {
-		$posts   = self::posts_with( $id );
+		$posts = self::posts_with( $id );
+		return array(
+			'total'   => count( $posts ),
+			'posts'   => array_slice( $posts, 0, self::MAX_POSTS ),
+			'presets' => self::presets_with( $id ),
+		);
+	}
+
+	/**
+	 * @param string $id Preset id.
+	 * @return string[] Ids of the presets that use it.
+	 */
+	private static function presets_with( string $id ): array {
 		$presets = array();
 		foreach ( self::all( self::read() ) as $found ) {
 			$refs = array();
@@ -234,20 +278,17 @@ final class Presets {
 				$presets[] = $found['id'];
 			}
 		}
-		return array(
-			'total'   => count( $posts ),
-			'posts'   => array_slice( $posts, 0, self::MAX_POSTS ),
-			'presets' => $presets,
-		);
+		return $presets;
 	}
 
 	/**
 	 * Why changing a preset needs the user's consent.
 	 *
-	 * @param string $id Preset id.
+	 * @param string   $id   Preset id.
+	 * @param string[] $seen Presets already looked at.
 	 * @return string|null Null when nobody would see the change now.
 	 */
-	public static function needs_confirmation( string $id ): ?string {
+	public static function needs_confirmation( string $id, array $seen = array() ): ?string {
 		$found = self::find( $id );
 		if ( $found && $found['default'] ) {
 			return 'it is the default preset of ' . $found['owner'] . ', so it also styles every ' . $found['owner'] . ' without a preset';
@@ -259,6 +300,14 @@ final class Presets {
 			}
 		}
 		if ( ! $visible ) {
+			// Also visible through the presets that use this one.
+			$seen[] = $id;
+			foreach ( array_diff( self::presets_with( $id ), $seen ) as $parent ) {
+				$reason = self::needs_confirmation( $parent, $seen );
+				if ( null !== $reason ) {
+					return 'preset ' . $parent . ' uses it, and ' . $reason;
+				}
+			}
 			return null;
 		}
 		return count( $visible ) . ' published item(s) use it: ' . implode( ', ', array_slice( $visible, 0, 5 ) ) . ( count( $visible ) > 5 ? '...' : '' );
@@ -283,7 +332,7 @@ final class Presets {
 				'name'       => $name,
 				'type'       => 'module',
 				'moduleName' => $module,
-				'version'    => defined( 'ET_BUILDER_VERSION' ) ? ET_BUILDER_VERSION : (string) Env::divi_version(),
+				'version'    => self::version(),
 				'created'    => $now,
 				'updated'    => $now,
 			),
@@ -525,9 +574,17 @@ final class Presets {
 			return $out;
 		}
 		foreach ( BlockScanner::scan( $content ) as $block ) {
-			$attrs = null === $block['raw'] || 0 !== strpos( $block['name'], 'divi/' ) ? null : json_decode( $block['raw'], true );
+			$attrs = null === $block['raw'] ? null : json_decode( $block['raw'], true );
 			if ( ! is_array( $attrs ) ) {
 				continue;
+			}
+			$name = $block['name'];
+			if ( 'divi/global-layout' === $name ) {
+				// An instance of a component: the module and its own attributes are inside.
+				$name = is_string( $attrs['blockName'] ?? null ) ? $attrs['blockName'] : '';
+				while ( is_array( $attrs['localAttrs'] ?? null ) ) {
+					$attrs = $attrs['localAttrs'];
+				}
 			}
 			$found = array( 'module' => self::ids( $attrs['modulePreset'] ?? null ), 'group' => array() );
 			foreach ( (array) ( $attrs['groupPreset'] ?? array() ) as $group ) {
@@ -538,7 +595,7 @@ final class Presets {
 					$out[] = array(
 						'id'    => $id,
 						'type'  => $type,
-						'owner' => self::owner( $block['name'], $attrs ),
+						'owner' => self::owner( $name, $attrs ),
 						'name'  => $block['name'],
 						'start' => $block['start'],
 					);
