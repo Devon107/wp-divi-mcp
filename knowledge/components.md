@@ -136,7 +136,8 @@ After creating a component, that restores the page; the component stays in the D
 
 - **Divi 5.9 freezes own fields.** Saving a page in its Visual Builder copies the original's value
   of every own field into the page. From then on, changing that field in the original does not reach
-  that page: look at `usage` and `keep_own_value`. Divi 5.21 does not do this.
+  that page: look at `usage` and `keep_own_value`. `update` with `unset` on that page makes it follow
+  the original again. Divi 5.21 does not do this.
 - An original must stay published: pages lose it otherwise.
 - Components in Divi 4 format are listed with a `note`. Open and save them in the Visual Builder
   before using them here.
