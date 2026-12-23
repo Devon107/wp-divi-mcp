@@ -27,9 +27,6 @@ final class Presets {
 	/** Posts listed by usage(); the total counts all of them. */
 	const MAX_POSTS = 50;
 
-	/** Post types whose content nobody sees. */
-	const HIDDEN_TYPES = array( 'revision', Backups::POST_TYPE );
-
 	/** Section variants with their own presets but the settings of a section. */
 	const SECTIONS = array( 'divi/fullwidth-section', 'divi/specialty-section' );
 
@@ -535,31 +532,13 @@ final class Presets {
 	 * @return array[] List of {id, title, type, status}.
 	 */
 	private static function posts_with( string $id ): array {
-		global $wpdb;
-		// As the id is written inside the block attributes.
-		$like = '%' . $wpdb->esc_like( substr( D5::encode_attrs( (object) array( 'v' => $id ) ), 5, -1 ) ) . '%';
-		$rows = $wpdb->get_results( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			$wpdb->prepare(
-				"SELECT ID, post_title, post_type, post_status FROM {$wpdb->posts} WHERE post_content LIKE %s AND post_type NOT IN (%s, %s) AND post_status <> 'auto-draft' ORDER BY ID DESC",
-				array_merge( array( $like ), self::HIDDEN_TYPES )
-			)
-		);
-		$out  = array();
-		foreach ( $rows as $row ) {
-			$content = (string) $wpdb->get_var( $wpdb->prepare( "SELECT post_content FROM {$wpdb->posts} WHERE ID = %d", $row->ID ) ); // phpcs:ignore WordPress.DB.DirectDatabaseQuery
-			foreach ( self::references( $content ) as $ref ) {
-				if ( $ref['id'] === $id ) {
-					$out[] = array(
-						'id'     => (int) $row->ID,
-						'title'  => $row->post_title,
-						'type'   => $row->post_type,
-						'status' => $row->post_status,
-					);
-					break;
-				}
+		return ContentSearch::posts(
+			// As the id is written inside the block attributes.
+			array( substr( D5::encode_attrs( (object) array( 'v' => $id ) ), 5, -1 ) ),
+			static function ( string $content ) use ( $id ) {
+				return in_array( $id, array_column( self::references( $content ), 'id' ), true );
 			}
-		}
-		return $out;
+		);
 	}
 
 	/**

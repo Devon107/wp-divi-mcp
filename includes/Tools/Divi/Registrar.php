@@ -34,6 +34,7 @@ final class Registrar {
 			new MergeGlobals(),
 			new ListPresets(),
 			new SavePreset(),
+			new ListComponents(),
 			new BuildLayout(),
 			new ValidateLayout(),
 			new ApplyLayout(),
