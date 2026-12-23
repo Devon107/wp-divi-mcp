@@ -18,12 +18,13 @@ attribute shapes are in `divi://attributes`, and each module's settings are in
 |---|---|
 | `divi_status` | Divi active?, its version (stamped on new blocks), catalog version, what you may do (`can.publish_pages`, `can.edit_theme_options`, `can.upload_files`, `can.unfiltered_html`) |
 | `divi_get_globals` | The site's global colors (`gcid-...`) and variables (`gvid-...`) with values: reuse them |
-| `divi_inspect_page` | Look inside a page without downloading it: `mode` = `tree` (outline), `section` + `n` (full attrs of section n), `example` + `block` (attrs of the first instances of a module), `paths` (every attribute path used, with a sample), `globals` (ids it references) |
+| `divi_inspect_page` | Look inside a page without downloading it: `mode` = `tree` (outline with block refs), `block` + `ref` (one block), `section` + `n` (full attrs of section n), `example` + `block` (attrs of the first instances of a module), `paths` (every attribute path used, with a sample), `globals` (ids it references) |
 | `divi_export_page` | A page as a Divi Portability JSON (`portability`) plus a short outline: to copy a page or study it in full |
 | `divi_find_icon` | Search Divi + Font Awesome icons by English keywords; each result's `value` goes straight into the tree |
 | `divi_build_layout` | Build a tree into markup + Portability export and validate it; changes nothing |
 | `divi_validate_layout` | Validate a tree (or markup / export): `{ok, report: {errors, warnings, info}}`; changes nothing |
 | `divi_create_page` | New page, a **draft** unless `status` says otherwise; optionally applies a layout in the same call; returns `post_id`, `view`, `edit_divi` |
+| `divi_edit_layout` | Change part of an existing page: insert, update, move, duplicate or remove blocks, set up loops (`divi://guide/editing`) |
 | `divi_apply_layout` | Replace a page's Divi design with a layout. `dry_run=true` previews; published pages need `confirm_published=true`; backs up first |
 | `divi_merge_globals` | Add global colors/variables by id (existing values kept unless `overwrite`), `dry_run` to preview |
 | `divi_set_page_css` | Replace a page's custom CSS (backed up first) |
@@ -158,20 +159,15 @@ Give the user the `view` and `edit_divi` links, say what to replace (placeholder
 links, phone numbers), and that the page is a draft until they publish it.
 
 ### Changing an existing page
-Only when the user asks. `divi_apply_layout` replaces the whole design of the page (back up
-first is automatic; the result has `backup_id`). A published, scheduled or private page needs
-`confirm_published: true`: ask the user first, the change is visible at once. To change one
-section: build the new section with `divi_build_layout`, replace the old section's markup in
-the page markup (`divi_export_page` → the value inside `portability.data`; sections are the
-`<!-- wp:divi/section ... -->` … `<!-- /wp:divi/section -->` blocks inside
-`divi/placeholder`), and pass the whole result as `markup` to `divi_apply_layout` (dry run
-first). `divi_build_layout` returns its `markup` wrapped in `divi/placeholder`: splice only the
-inner `divi/section` block(s), not the wrapper. Passing `markup` does not carry the tree's
-`global_colors` / `custom_css`: when the new section needs new globals, call
-`divi_merge_globals` first (and `divi_set_page_css` for page CSS). Never hand-edit attribute
-JSON inside the markup; rebuild the section instead. The
-safest way is to do this on a draft copy first (`divi_create_page`, then `divi_apply_layout`
-with the export as `portability`) and let the user compare.
+Only when the user asks. To add, change, move, duplicate or remove sections, rows or modules, or
+to set up a loop, use `divi_edit_layout`: it takes only the change and leaves the rest of the page
+as it is. Read `divi://guide/editing` first.
+
+`divi_apply_layout` replaces the whole design; keep it for full redesigns. Both back up first (the
+result has `backup_id`), and on a published, scheduled or private page both need
+`confirm_published: true`: ask the user first, the change is visible at once. For a large redesign,
+work on a draft copy (`divi_create_page`, then `divi_apply_layout` with the export as
+`portability`) and let the user compare.
 
 ### Headers and footers (Theme Builder)
 Build them like any layout (one section; a header usually needs the `divi/menu` module, see
@@ -286,6 +282,7 @@ same object, is an error: combine helpers with `$merge`.
 | `$radius` | `{"$radius": "16px"}` or `{"$radius": ["4px", "4px", "22px", "22px"]}` (TL, TR, BR, BL) | border radius |
 | `$color_var` | `{"$color_var": "gcid-secondary-color"}`, optional sibling `"opacity": 50` | a global color reference |
 | `$content_var` | `{"$content_var": "gvid-h2-size"}` | a global variable reference (size, text, font...) |
+| `$loop_field` | `{"$loop_field": "title", "before": "<h3>", "after": "</h3>"}` | a field of the current post, inside a loop (`divi://guide/editing`) |
 | `$fa` | `{"$fa": "&#xf0e0;"}`, optional sibling `"weight": "400"` (900 = solid, default) | Font Awesome icon |
 | `$divi_icon` | `{"$divi_icon": "&#xe00b;"}` | Divi font icon |
 | `$font` | `{"$font": {"element": "content", "group": "headingFont", "sub": "h2", "desktop": {"size": "40px"}, "phone": {"size": "28px"}}}` | font settings: `group` = `font` (titles, links, buttons), `bodyFont` (+ `sub`: body, link, ul, ol, quote) or `headingFont` (+ `sub`: h1–h6) |
@@ -584,7 +581,7 @@ The pattern defaults are generic. To match a site:
 - **New designs go into a new draft page** (`divi_create_page`). Change an existing page only
   when the user asks.
 - **`confirm_published: true`** is required to change a published, scheduled or private page
-  (`divi_apply_layout`, `divi_set_page_css`, `divi_restore_backup`, `edit_post_content`, and
+  (`divi_apply_layout`, `divi_edit_layout`, `divi_set_page_css`, `divi_restore_backup`, `edit_post_content`, and
   `update_post` when it changes `content`, with or without `force`). Ask the user before you set it: the change is
   visible at once.
 - **`confirm_default_template: true`** is required to change the Default Website Template

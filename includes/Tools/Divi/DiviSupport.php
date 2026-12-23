@@ -252,114 +252,39 @@ final class DiviSupport {
 			),
 			$opts
 		);
-		$label    = (string) ( $ctx->connection['label'] ?? '' );
 		$envelope = $resolved['envelope'];
 		$content  = $resolved['content'];
 		$report   = $resolved['report'];
 
 		self::check_published( $post, (bool) $opts['confirm_published'] );
 
-		$colors    = is_array( $envelope['global_colors'] ?? null ) ? array_values( $envelope['global_colors'] ) : array();
-		$variables = is_array( $envelope['global_variables'] ?? null ) ? array_values( $envelope['global_variables'] ) : array();
-		$sync      = $opts['sync_globals'] && ( $colors || $variables );
-		$preview   = null;
-		$changes   = array();
-		if ( $sync ) {
-			// Validates the globals (invalid_globals) and computes what would change.
-			$preview = Globals::merge( $colors, $variables, (bool) $opts['overwrite_globals'], true, $label );
-			$changes = array_merge( $preview['colors']['added'], $preview['colors']['overwritten'], $preview['variables']['added'], $preview['variables']['overwritten'] );
-			if ( $changes && ! $opts['dry_run'] && ! current_user_can( 'edit_theme_options' ) ) {
-				throw new ToolError(
-					'This layout adds or changes global colors/variables (' . implode( ', ', $changes ) . '), which needs the edit_theme_options capability. Nothing was changed. Pass sync_globals=false to apply it without them.',
-					'forbidden',
-					array( 'globals' => $changes )
-				);
-			}
-		}
-
-		$embedded = $opts['upload_images'] ? self::embedded_images( $envelope ) : array();
-		$external = $opts['upload_images'] ? self::external_images( $resolved['images'], $embedded ) : array();
-		// Downloads are slow: cap them per apply; the rest keep their original URLs.
-		$skipped  = array_slice( $external, self::MAX_EXTERNAL_IMAGES );
-		$external = array_slice( $external, 0, self::MAX_EXTERNAL_IMAGES );
-		$css      = LayoutInput::page_css( $envelope );
-		// Media.php: callers must have checked upload_files. Refuse like the globals check.
-		$cannot_upload = ( $embedded || $external ) && ! current_user_can( 'upload_files' );
-		if ( $cannot_upload && ! $opts['dry_run'] ) {
-			throw new ToolError(
-				'This layout has ' . ( count( $embedded ) + count( $external ) ) . ' image(s) to import, but your role cannot upload media; pass upload_images=false to keep the original image URLs. Nothing was changed.',
-				'forbidden',
-				array( 'images' => array_merge( array_keys( $embedded ), $external ) )
-			);
-		}
+		$plan = self::plan_assets( $envelope, $resolved['images'], $opts, $ctx );
+		$css  = LayoutInput::page_css( $envelope );
 
 		if ( $opts['dry_run'] ) {
-			$warnings = $report->warnings;
-			if ( $sync && $changes && ! current_user_can( 'edit_theme_options' ) ) {
-				$warnings[] = 'applying would change global colors/variables (' . implode( ', ', $changes ) . '), which needs edit_theme_options; it will be refused unless sync_globals=false';
-			}
-			if ( $cannot_upload ) {
-				$warnings[] = 'applying would import images, but your role cannot upload media; it will be refused unless upload_images=false';
-			}
-			if ( $skipped ) {
-				$warnings[] = self::skipped_warning( count( $skipped ) );
-			}
 			return array(
 				'ok'               => true,
 				'dry_run'          => true,
 				'post_id'          => $post->ID,
 				'report'           => $report->to_array(),
-				'globals_preview'  => $preview,
-				'images_to_upload' => count( $embedded ) + count( $external ),
-				'images_skipped'   => $skipped,
+				'globals_preview'  => $plan['preview'],
+				'images_to_upload' => count( $plan['embedded'] ) + count( $plan['external'] ),
+				'images_skipped'   => $plan['skipped'],
 				'content_bytes'    => strlen( $content ),
 				'page_css'         => '' !== $css,
-				'warnings'         => $warnings,
+				'warnings'         => array_merge( $report->warnings, $plan['warnings'] ),
 			);
 		}
 
 		// First write follows: back up what is stored right now.
 		$backup_id = self::backup_post( $post->ID, $ctx, 'before_apply' );
 		$old_css   = (string) get_post_meta( $post->ID, '_et_pb_custom_css', true );
-		$uploaded  = array();
-		$failed    = array();
-		$globals   = null;
+		$done      = self::nothing_imported();
 		$css_set   = false;
 		$step      = 'images';
 		try {
-			foreach ( $embedded as $url => $encoded ) {
-				try {
-					$media = Media::from_base64( $encoded, self::file_name( $url ) );
-				} catch ( \Throwable $e ) { // One image never fails the apply after the backup.
-					$failed[] = self::failure( $url, $e );
-					continue;
-				}
-				$content    = self::replace_url( $content, $url, $media['url'] );
-				$uploaded[] = array(
-					'from' => $url,
-					'to'   => $media['url'],
-					'id'   => $media['id'],
-				);
-			}
-			foreach ( $external as $url ) {
-				try {
-					$media = Media::sideload( $url );
-				} catch ( \Throwable $e ) { // One image never fails the apply after the backup.
-					$failed[] = self::failure( $url, $e );
-					continue;
-				}
-				$content    = self::replace_url( $content, $url, $media['url'] );
-				$uploaded[] = array(
-					'from' => $url,
-					'to'   => $media['url'],
-					'id'   => $media['id'],
-				);
-			}
-
-			if ( $sync ) {
-				$step    = 'globals';
-				$globals = Globals::merge( $colors, $variables, (bool) $opts['overwrite_globals'], false, $label );
-			}
+			self::import_assets( $plan, $done );
+			$content = self::rewrite_urls( $content, $done['uploaded'] );
 			if ( '' !== $css ) {
 				$step    = 'page_css';
 				$css_set = true;
@@ -368,20 +293,7 @@ final class DiviSupport {
 			$step = 'set_layout';
 			self::set_layout( $post->ID, $content );
 		} catch ( \Throwable $e ) {
-			throw self::apply_failure( $e, $post->ID, $step, $backup_id, $globals, $uploaded, $css_set, $old_css );
-		}
-
-		$warnings = $report->warnings;
-		foreach ( $failed as $f ) {
-			$warnings[] = 'image not imported, still loads from ' . $f['url'] . ': ' . $f['error'];
-		}
-		if ( $skipped ) {
-			$warnings[] = self::skipped_warning( count( $skipped ) );
-		}
-		if ( $globals ) {
-			foreach ( array_merge( $globals['colors']['conflicts'], $globals['variables']['conflicts'] ) as $conflict ) {
-				$warnings[] = 'global ' . $conflict['id'] . ' already exists on the site with another value or type; the site value was kept';
-			}
+			throw self::apply_failure( $e, $post->ID, $done['step'] ?? $step, $backup_id, $done['globals'], $done['uploaded'], $css_set, $old_css );
 		}
 
 		return array_merge(
@@ -392,14 +304,173 @@ final class DiviSupport {
 			self::links( $post->ID ),
 			array(
 				'backup_id'       => $backup_id,
-				'images_uploaded' => $uploaded,
-				'images_failed'   => $failed,
-				'images_skipped'  => $skipped,
-				'globals'         => $globals,
+				'images_uploaded' => $done['uploaded'],
+				'images_failed'   => $done['failed'],
+				'images_skipped'  => $plan['skipped'],
+				'globals'         => $done['globals'],
 				'page_css'        => '' !== $css,
-				'warnings'        => $warnings,
+				'warnings'        => array_merge( $report->warnings, self::asset_warnings( $plan, $done ) ),
 			)
 		);
+	}
+
+	/**
+	 * Work out which globals and images new content brings, and refuse what the user may not
+	 * do. Writes nothing.
+	 *
+	 * @param array    $envelope Portability envelope of the new content.
+	 * @param string[] $images   Image URLs of layout trees.
+	 * @param array    $opts     sync_globals, overwrite_globals, upload_images, dry_run.
+	 * @param Context  $ctx      Context.
+	 * @return array Plan for import_assets(); preview, embedded, external, skipped and warnings are for reports.
+	 * @throws ToolError invalid_globals; forbidden (unless dry_run, where it becomes a warning).
+	 */
+	public static function plan_assets( array $envelope, array $images, array $opts, Context $ctx ): array {
+		$dry_run   = ! empty( $opts['dry_run'] );
+		$overwrite = ! empty( $opts['overwrite_globals'] );
+		$label     = (string) ( $ctx->connection['label'] ?? '' );
+		$warnings  = array();
+		$colors    = is_array( $envelope['global_colors'] ?? null ) ? array_values( $envelope['global_colors'] ) : array();
+		$variables = is_array( $envelope['global_variables'] ?? null ) ? array_values( $envelope['global_variables'] ) : array();
+		$sync      = ( $opts['sync_globals'] ?? true ) && ( $colors || $variables );
+		$preview   = null;
+		if ( $sync ) {
+			// Validates the globals (invalid_globals) and computes what would change.
+			$preview = Globals::merge( $colors, $variables, $overwrite, true, $label );
+			$changes = array_merge( $preview['colors']['added'], $preview['colors']['overwritten'], $preview['variables']['added'], $preview['variables']['overwritten'] );
+			if ( $changes && ! current_user_can( 'edit_theme_options' ) ) {
+				if ( ! $dry_run ) {
+					throw new ToolError(
+						'This layout adds or changes global colors/variables (' . implode( ', ', $changes ) . '), which needs the edit_theme_options capability. Nothing was changed. Pass sync_globals=false to apply it without them.',
+						'forbidden',
+						array( 'globals' => $changes )
+					);
+				}
+				$warnings[] = 'applying would change global colors/variables (' . implode( ', ', $changes ) . '), which needs edit_theme_options; it will be refused unless sync_globals=false';
+			}
+		}
+
+		$upload   = $opts['upload_images'] ?? true;
+		$embedded = $upload ? self::embedded_images( $envelope ) : array();
+		$external = $upload ? self::external_images( $images, $embedded ) : array();
+		// Downloads are slow: cap them per apply; the rest keep their original URLs.
+		$skipped  = array_slice( $external, self::MAX_EXTERNAL_IMAGES );
+		$external = array_slice( $external, 0, self::MAX_EXTERNAL_IMAGES );
+		// Media.php: callers must have checked upload_files. Refuse like the globals check.
+		if ( ( $embedded || $external ) && ! current_user_can( 'upload_files' ) ) {
+			if ( ! $dry_run ) {
+				throw new ToolError(
+					'This layout has ' . ( count( $embedded ) + count( $external ) ) . ' image(s) to import, but your role cannot upload media; pass upload_images=false to keep the original image URLs. Nothing was changed.',
+					'forbidden',
+					array( 'images' => array_merge( array_keys( $embedded ), $external ) )
+				);
+			}
+			$warnings[] = 'applying would import images, but your role cannot upload media; it will be refused unless upload_images=false';
+		}
+		if ( $skipped ) {
+			$warnings[] = self::skipped_warning( count( $skipped ) );
+		}
+
+		return array(
+			'colors'    => $colors,
+			'variables' => $variables,
+			'overwrite' => $overwrite,
+			'sync'      => $sync,
+			'label'     => $label,
+			'preview'   => $preview,
+			'embedded'  => $embedded,
+			'external'  => $external,
+			'skipped'   => $skipped,
+			'warnings'  => $warnings,
+		);
+	}
+
+	/**
+	 * Start value of $done for import_assets().
+	 *
+	 * @return array{step: string|null, uploaded: array, failed: array, globals: array|null}
+	 */
+	public static function nothing_imported(): array {
+		return array(
+			'step'     => null,
+			'uploaded' => array(),
+			'failed'   => array(),
+			'globals'  => null,
+		);
+	}
+
+	/**
+	 * Import the images and merge the globals of a plan. An image that fails is reported, not
+	 * thrown.
+	 *
+	 * @param array $plan From plan_assets().
+	 * @param array $done Filled as things are written, so a failure can report them. step is null
+	 *                    when everything finished.
+	 * @return void
+	 * @throws \Throwable When the globals cannot be merged.
+	 */
+	public static function import_assets( array $plan, array &$done ): void {
+		$done['step'] = 'images';
+		$sources      = array();
+		foreach ( $plan['embedded'] as $url => $encoded ) {
+			$sources[] = array( (string) $url, $encoded );
+		}
+		foreach ( $plan['external'] as $url ) {
+			$sources[] = array( $url, null );
+		}
+		foreach ( $sources as list( $url, $encoded ) ) {
+			try {
+				$media = null === $encoded ? Media::sideload( $url ) : Media::from_base64( $encoded, self::file_name( $url ) );
+			} catch ( \Throwable $e ) { // One image never fails the apply after the backup.
+				$done['failed'][] = self::failure( $url, $e );
+				continue;
+			}
+			$done['uploaded'][] = array(
+				'from' => $url,
+				'to'   => $media['url'],
+				'id'   => $media['id'],
+			);
+		}
+		if ( $plan['sync'] ) {
+			$done['step']    = 'globals';
+			$done['globals'] = Globals::merge( $plan['colors'], $plan['variables'], $plan['overwrite'], false, $plan['label'] );
+		}
+		$done['step'] = null;
+	}
+
+	/**
+	 * Point markup to the imported images.
+	 *
+	 * @param string $content  Markup.
+	 * @param array  $uploaded uploaded from import_assets().
+	 * @return string
+	 */
+	public static function rewrite_urls( string $content, array $uploaded ): string {
+		foreach ( $uploaded as $image ) {
+			$content = self::replace_url( $content, $image['from'], $image['to'] );
+		}
+		return $content;
+	}
+
+	/**
+	 * Warnings after import_assets().
+	 *
+	 * @param array $plan Plan.
+	 * @param array $done Result.
+	 * @return string[]
+	 */
+	public static function asset_warnings( array $plan, array $done ): array {
+		$warnings = array();
+		foreach ( $done['failed'] as $f ) {
+			$warnings[] = 'image not imported, still loads from ' . $f['url'] . ': ' . $f['error'];
+		}
+		$warnings = array_merge( $warnings, $plan['warnings'] );
+		if ( $done['globals'] ) {
+			foreach ( array_merge( $done['globals']['colors']['conflicts'], $done['globals']['variables']['conflicts'] ) as $conflict ) {
+				$warnings[] = 'global ' . $conflict['id'] . ' already exists on the site with another value or type; the site value was kept';
+			}
+		}
+		return $warnings;
 	}
 
 	/**
@@ -417,7 +488,7 @@ final class DiviSupport {
 	 * @param string     $old_css   Page CSS before the apply.
 	 * @return ToolError
 	 */
-	private static function apply_failure( \Throwable $e, int $post_id, string $step, int $backup_id, ?array $globals, array $uploaded, bool $css_set, string $old_css ): ToolError {
+	public static function apply_failure( \Throwable $e, int $post_id, string $step, int $backup_id, ?array $globals, array $uploaded, bool $css_set, string $old_css ): ToolError {
 		$data = $e instanceof ToolError ? $e->data() : array();
 		$code = $e instanceof ToolError ? $e->error_code() : 'internal_error';
 

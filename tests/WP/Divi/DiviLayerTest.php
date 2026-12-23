@@ -1,6 +1,6 @@
 <?php
 /**
- * Divi WordPress layer against the installed Divi 5.19.1 theme: in-process
+ * Divi WordPress layer against the installed Divi theme: in-process
  * divi/v1 calls with nonces, global colors/variables merge, backup and restore.
  *
  * Group "divi": needs WPDM_TEST_DIVI=1 and the Divi theme mapped into wp-env.
@@ -73,7 +73,7 @@ class DiviLayerTest extends WP_UnitTestCase {
 
 	public function test_env_reports_divi() {
 		$this->assertTrue( Env::divi_active() );
-		$this->assertSame( '5.19.1', Env::divi_version() );
+		$this->assertSame( wp_get_theme( 'Divi' )->get( 'Version' ), Env::divi_version() );
 	}
 
 	// ----- DiviRest ----------------------------------------------------------

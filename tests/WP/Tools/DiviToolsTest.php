@@ -27,6 +27,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		'divi_build_layout',
 		'divi_validate_layout',
 		'divi_apply_layout',
+		'divi_edit_layout',
 		'divi_create_page',
 		'divi_export_page',
 		'divi_inspect_page',
@@ -192,7 +193,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		$this->assertSame( $expected, $names );
 
 		$read_only   = array( 'divi_status', 'divi_get_globals', 'divi_build_layout', 'divi_validate_layout', 'divi_export_page', 'divi_inspect_page', 'divi_list_backups', 'divi_find_icon', 'divi_get_reference', 'divi_list_theme_builder_templates' );
-		$destructive = array( 'divi_apply_layout', 'divi_restore_backup', 'divi_merge_globals', 'divi_set_page_css', 'divi_delete_theme_builder_template', 'divi_set_theme_builder_layout' );
+		$destructive = array( 'divi_apply_layout', 'divi_edit_layout', 'divi_restore_backup', 'divi_merge_globals', 'divi_set_page_css', 'divi_delete_theme_builder_template', 'divi_set_theme_builder_layout' );
 		foreach ( $tools as $name => $tool ) {
 			$this->assertSame( in_array( $name, $read_only, true ), $tool->read_only(), $name . ' read_only' );
 			$this->assertSame( in_array( $name, $destructive, true ), $tool->destructive(), $name . ' destructive' );
@@ -778,7 +779,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		$this->assertSame( 'numbers', $doc['global_variables'][0]['type'] );
 		$this->assertSame( array( '.p{}' ), $doc['page_settings_meta']['_et_pb_custom_css'] );
 		$this->assertStringContainsString( 'SECTION 1', $out['summary'] );
-		$this->assertSame( "SECTION 1\n  row\n    column", $out['summary'], 'summary is the tree at depth 3' );
+		$this->assertSame( "1  SECTION 1\n  1.1  row\n    1.1.1  column", $out['summary'], 'summary is the tree at depth 3' );
 
 		// The export validates and applies elsewhere.
 		$this->assertTrue( $this->ok( $this->admin, 'divi_validate_layout', array( 'portability' => $doc ) )['ok'] );
@@ -799,13 +800,13 @@ class DiviToolsTest extends WP_UnitTestCase {
 
 		$tree  = $this->ok( $this->admin, 'divi_inspect_page', array( 'post_id' => $page ) )['tree'];
 		$lines = explode( "\n", $tree );
-		$this->assertSame( 'SECTION 1', $lines[0] );
-		$this->assertSame( '      text  Visible', $lines[3] );
-		$sec2 = array_values( preg_grep( '/^SECTION 2/', $lines ) );
-		$this->assertStringStartsWith( 'SECTION 2 [HIDDEN]', $sec2[0] );
-		$sec3 = array_values( preg_grep( '/^SECTION 3/', $lines ) );
+		$this->assertSame( '1  SECTION 1', $lines[0] );
+		$this->assertSame( '      1.1.1.1  text  Visible', $lines[3] );
+		$sec2 = array_values( preg_grep( '/^2  SECTION 2/', $lines ) );
+		$this->assertStringStartsWith( '2  SECTION 2 [HIDDEN]', $sec2[0] );
+		$sec3 = array_values( preg_grep( '/^3  SECTION 3/', $lines ) );
 		$this->assertStringNotContainsString( '[HIDDEN]', $sec3[0] );
-		$this->assertContains( '  row', $lines );
+		$this->assertContains( '  2.1  row', $lines );
 
 		$shallow = $this->ok( $this->admin, 'divi_inspect_page', array( 'post_id' => $page, 'depth' => 1 ) )['tree'];
 		$this->assertCount( 3, explode( "\n", $shallow ) );
@@ -824,6 +825,23 @@ class DiviToolsTest extends WP_UnitTestCase {
 		$paths = $this->ok( $this->admin, 'divi_inspect_page', array( 'post_id' => $page, 'mode' => 'paths', 'block' => 'divi/section' ) )['paths'];
 		$this->assertSame( array( 'divi/section' ), array_keys( $paths ) );
 		$this->assertSame( 'on', $paths['divi/section']['module.decoration.disabledOn.desktop.value'] );
+	}
+
+	/**
+	 * @group divi
+	 */
+	public function test_inspect_returns_content_hash_and_one_block() {
+		$page = $this->page( 'draft', self::text_markup( 'Visible' ) );
+		$hash = hash( 'sha256', get_post_field( 'post_content', $page, 'raw' ) );
+		foreach ( array( array(), array( 'mode' => 'section', 'n' => 1 ), array( 'mode' => 'example', 'block' => 'divi/text' ), array( 'mode' => 'paths' ), array( 'mode' => 'globals' ), array( 'mode' => 'block', 'ref' => '1' ) ) as $args ) {
+			$out = $this->ok( $this->admin, 'divi_inspect_page', array_merge( array( 'post_id' => $page ), $args ) );
+			$this->assertSame( $hash, $out['content_hash'], wp_json_encode( $args ) );
+		}
+		$block = $this->ok( $this->admin, 'divi_inspect_page', array( 'post_id' => $page, 'mode' => 'block', 'ref' => '1.1.1.1' ) )['block'];
+		$this->assertSame( 'divi/text', $block['name'] );
+		$this->assertSame( '<p>Visible</p>', $block['attrs']['content']['innerContent']['desktop']['value'] );
+		$this->fails( $this->admin, 'divi_inspect_page', array( 'post_id' => $page, 'mode' => 'block' ), 'invalid_argument' );
+		$this->fails( $this->admin, 'divi_inspect_page', array( 'post_id' => $page, 'mode' => 'block', 'ref' => '7' ), 'invalid_ref' );
 	}
 
 	/**

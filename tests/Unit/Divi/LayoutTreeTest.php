@@ -662,4 +662,38 @@ JSON;
 		$generated = json_decode( wpdm_layout_schema_json(), true );
 		$this->assertSame( $generated, LayoutTree::schema(), 'Schema is stale: run tools/gen-layout-schema.php' );
 	}
+
+	public function test_build_a_fragment_for_a_parent() {
+		$tree = array( 'blocks' => array( array( 'text' => array( 'html' => '<p>x</p>' ) ), array( 'text' => array( 'html' => '<p>y</p>' ) ) ) );
+		$out  = LayoutTree::build( $tree, 'divi/column' );
+		$this->assertCount( 2, $out['blocks'] );
+		$this->assertSame( D5::serialize( $out['blocks'] ), $out['fragment'] );
+		$this->assertStringNotContainsString( 'placeholder', $out['fragment'] );
+		foreach ( array( array( $tree, null ), array( $tree, 'divi/row' ), array( self::tree( '{"blocks":[{"section":{"children":[]}}]}' ), 'divi/column' ) ) as $bad ) {
+			try {
+				LayoutTree::build( $bad[0], $bad[1] );
+			} catch ( LayoutError $e ) {
+				$this->assertStringStartsWith( 'blocks[0]', $e->path() );
+				continue;
+			}
+			$this->fail( 'accepted in ' . var_export( $bad[1], true ) );
+		}
+	}
+
+	public function test_loop_field_helper() {
+		$tree = array( 'blocks' => array( array( 'text' => array( 'html' => array( '$loop_field' => 'title', 'before' => '<h3>', 'after' => '</h3>' ) ) ), array( 'image' => array( 'src' => array( '$loop_field' => 'image' ) ) ) ) );
+		$out  = LayoutTree::build( $tree, 'divi/column' );
+		$this->assertSame( D5::loop_field( 'title', array( 'before' => '<h3>', 'after' => '</h3>' ) ), $out['blocks'][0]->attrs['content']['innerContent']['desktop']['value'] );
+		$this->assertSame( D5::loop_field( 'image' ), $out['blocks'][1]->attrs['image']['innerContent']['desktop']['value']['src'] );
+		$this->assertSame( array(), $out['images'], 'a dynamic image is not a URL to import' );
+		foreach ( array( array( '$loop_field' => 'nope' ), array( '$loop_field' => 'title', 'words' => 3 ), array( '$loop_field' => 'title', 'foo' => 3 ), array( '$loop_field' => 5 ) ) as $bad ) {
+			try {
+				LayoutTree::resolve_value( $bad, 'x' );
+			} catch ( LayoutError $e ) {
+				$this->assertStringStartsWith( 'x.', $e->path() );
+				continue;
+			}
+			$this->fail( 'accepted ' . json_encode( $bad ) );
+		}
+	}
 }

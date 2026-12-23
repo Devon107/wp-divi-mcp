@@ -88,6 +88,7 @@ class LayoutTree {
 		'radius'      => 'radius',
 		'color_var'   => 'color_var',
 		'content_var' => 'content_var',
+		'loop_field'  => 'loop_field',
 		'fa'          => 'fa_icon',
 		'divi_icon'   => 'divi_icon',
 		'font'        => 'font',
@@ -102,8 +103,9 @@ class LayoutTree {
 	 * Keys allowed next to a value helper's key in the same object.
 	 */
 	const VALUE_SIBLINGS = array(
-		'fa'        => array( 'weight' ),
-		'color_var' => array( 'opacity' ),
+		'fa'         => array( 'weight' ),
+		'color_var'  => array( 'opacity' ),
+		'loop_field' => array( 'before', 'after', 'words', 'read_more', 'size', 'format', 'taxonomy', 'separator', 'links', 'key' ),
 	);
 
 	/**
@@ -152,11 +154,13 @@ class LayoutTree {
 	 * Accepts json_decode() output in either mode (assoc arrays or stdClass objects; decode
 	 * with objects to keep empty `{}` distinct from `[]`).
 	 *
-	 * @param array $tree Tree.
-	 * @return array{blocks: Block[], content: string, envelope: array, images: string[]}
+	 * @param array       $tree   Tree.
+	 * @param string|null $parent Block that will hold the blocks, e.g. "divi/column"; null = the page.
+	 * @return array{blocks: Block[], content: string, fragment: string, envelope: array, images: string[]}
+	 *         content is wrapped in divi/placeholder; fragment is not.
 	 * @throws LayoutError On any problem in the tree.
 	 */
-	public static function build( array $tree ): array {
+	public static function build( array $tree, ?string $parent = null ): array {
 		$tree = self::normalize( $tree );
 		foreach ( $tree as $key => $unused ) {
 			if ( ! in_array( $key, self::TOP_KEYS, true ) ) {
@@ -193,7 +197,7 @@ class LayoutTree {
 			}
 			$blocks = array();
 			foreach ( $tree['blocks'] as $i => $node ) {
-				foreach ( $builder->node( $node, "blocks[{$i}]", null ) as $block ) {
+				foreach ( $builder->node( $node, "blocks[{$i}]", self::parent_context( $parent ) ) as $block ) {
 					$blocks[] = $block;
 				}
 			}
@@ -204,6 +208,7 @@ class LayoutTree {
 		return array(
 			'blocks'   => $blocks,
 			'content'  => D5::post_content( $blocks ),
+			'fragment' => D5::serialize( $blocks ),
 			'envelope' => D5::layout_export(
 				$blocks,
 				array(
@@ -214,6 +219,45 @@ class LayoutTree {
 			),
 			'images'   => D5::find_image_urls( $blocks ),
 		);
+	}
+
+	/**
+	 * Check that a block may go in a parent, with the same rules as in a tree.
+	 *
+	 * @param string      $name   Block name.
+	 * @param string|null $parent Parent block name; null = the page.
+	 * @return void
+	 * @throws LayoutError When it may not.
+	 */
+	public static function assert_placement( string $name, ?string $parent ): void {
+		self::check_placement( $name, self::short_name( $name ), '', self::parent_context( $parent ) );
+	}
+
+	/**
+	 * @param string|null $parent Parent block name.
+	 * @return array|null Parent as node() takes it.
+	 */
+	private static function parent_context( ?string $parent ): ?array {
+		return null === $parent ? null : array(
+			'name'  => $parent,
+			'label' => self::short_name( $parent ),
+		);
+	}
+
+	private static function short_name( string $name ): string {
+		return 0 === strpos( $name, 'divi/' ) ? substr( $name, 5 ) : $name;
+	}
+
+	/**
+	 * Resolve the value helpers ({"$color_var": ...}, ...) of a value outside a tree.
+	 *
+	 * @param mixed  $value Value, decoded in either mode.
+	 * @param string $path  Path for error messages.
+	 * @return mixed
+	 * @throws LayoutError On a wrong helper call.
+	 */
+	public static function resolve_value( $value, string $path ) {
+		return ( new self() )->resolve( self::normalize( $value ), $path );
 	}
 
 	/**
@@ -843,6 +887,11 @@ class LayoutTree {
 				$call = array( $arg, array_key_exists( 'weight', $object ) ? $this->resolve( $object['weight'], $path ) : '900' );
 				break;
 
+			case 'loop_field':
+				unset( $object[ $label ] );
+				$call = array( $this->resolve( $arg, $path ), $this->resolve_args( $object, $path ) );
+				break;
+
 			default: // content_var, divi_icon.
 				$arg = $this->resolve( $arg, $path );
 				if ( ! is_string( $arg ) || '' === $arg ) {
@@ -866,6 +915,7 @@ class LayoutTree {
 			'radius'      => '$radius expects one value ("16px", or a list of 1 or 4 values: [top_left, top_right, bottom_right, bottom_left]) or {"top_left", ...}',
 			'color_var'   => '$color_var expects a global color id string like "gcid-primary-color" (optional sibling "opacity") or {"id": "gcid-...", "opacity"?: n}',
 			'content_var' => '$content_var expects a global variable id string like "gvid-abc123"',
+			'loop_field'  => '$loop_field expects a field name (' . implode( ', ', array_keys( D5::LOOP_FIELDS ) ) . '), e.g. {"$loop_field": "title", "before": "<h3>", "after": "</h3>"}',
 			'fa'          => '$fa expects a Font Awesome entity string like "&#xf19d;" (optional sibling "weight", default "900")',
 			'divi_icon'   => '$divi_icon expects a Divi icon entity string like "&#xe00b;"',
 			'font'        => '$font expects an object like {"element"?: "title", "desktop": {...}, "group"?: "font"}',

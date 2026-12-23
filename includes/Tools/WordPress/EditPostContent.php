@@ -9,7 +9,6 @@ namespace WPDM\Tools\WordPress;
 
 use WPDM\Divi\Backups;
 use WPDM\Divi\BlockScanner;
-use WPDM\I18n\Segments;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
 use WPDM\Mcp\ToolError;
@@ -131,7 +130,7 @@ final class EditPostContent extends Tool {
 			(string) ( $ctx->connection['label'] ?? '' )
 		);
 
-		self::write( $post->ID, $after );
+		PostContentWriter::write( $post->ID, $after );
 
 		$updated = get_post( $post->ID );
 		return array_merge(
@@ -227,47 +226,5 @@ final class EditPostContent extends Tool {
 			$out[] = ( $b['closer'] ? '/' : '' ) . $b['name'];
 		}
 		return $out;
-	}
-
-	/**
-	 * Save the content. For users without unfiltered_html, core kses is replaced by the same
-	 * per-string kses the translation tools use (core kses escapes whole Divi block comments
-	 * whose attributes hold HTML), and content with scripts, styles or SVG is refused rather
-	 * than silently stripped.
-	 *
-	 * @param int    $post_id Post id.
-	 * @param string $content New content.
-	 * @return void
-	 * @throws ToolError forbidden or update_failed.
-	 */
-	private static function write( int $post_id, string $content ): void {
-		$kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
-			if ( Segments::has_unsafe_markup( $content, 'wp_kses_post' ) ) {
-				throw new ToolError( 'This content contains scripts, styles or SVG that your account cannot save (unfiltered_html). Ask an administrator to make this edit.', 'forbidden' );
-			}
-			$content = Segments::sanitize( $content, 'wp_kses_post' );
-		}
-		if ( $kses ) {
-			remove_filter( 'content_save_pre', 'wp_filter_post_kses' );
-		}
-		try {
-			$result = wp_update_post(
-				wp_slash(
-					array(
-						'ID'           => $post_id,
-						'post_content' => $content,
-					)
-				),
-				true
-			);
-		} finally {
-			if ( $kses ) {
-				add_filter( 'content_save_pre', 'wp_filter_post_kses' );
-			}
-		}
-		if ( is_wp_error( $result ) ) {
-			throw new ToolError( 'Could not update the post: ' . $result->get_error_message(), 'update_failed' );
-		}
 	}
 }

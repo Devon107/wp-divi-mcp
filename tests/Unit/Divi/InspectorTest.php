@@ -28,19 +28,34 @@ class InspectorTest extends TestCase {
 		$expected = implode(
 			"\n",
 			array(
-				'SECTION 1  [Hero]',
-				'  row (1_2,1_2)',
-				'    column',
-				'      heading  Big & bold',
-				'      text  Some text here',
-				'SECTION 2 [HIDDEN]',
-				'  row',
-				'    column',
-				'      image  https://x.test/a.png',
+				'1  SECTION 1  [Hero]',
+				'  1.1  row (1_2,1_2)',
+				'    1.1.1  column',
+				'      1.1.1.1  heading  Big & bold',
+				'      1.1.1.2  text  Some text here',
+				'2  SECTION 2 [HIDDEN]',
+				'  2.1  row',
+				'    2.1.1  column',
+				'      2.1.1.1  image  https://x.test/a.png',
 			)
 		);
 		$this->assertSame( $expected, Inspector::tree( self::PAGE, 6 ) );
-		$this->assertSame( "SECTION 1  [Hero]\n  row (1_2,1_2)\nSECTION 2 [HIDDEN]\n  row", Inspector::tree( self::PAGE, 2 ) );
+		$this->assertSame( "1  SECTION 1  [Hero]\n  1.1  row (1_2,1_2)\n2  SECTION 2 [HIDDEN]\n  2.1  row", Inspector::tree( self::PAGE, 2 ) );
+	}
+
+	public function test_block() {
+		$block = Inspector::block( self::PAGE, '1.1' );
+		$this->assertSame( '1.1', $block['ref'] );
+		$this->assertSame( 'divi/row', $block['name'] );
+		$this->assertSame( '1_2,1_2', $block['attrs']->module->advanced->columnStructure->desktop->value );
+		$this->assertSame( array( array( 'ref' => '1.1.1', 'name' => 'divi/column' ) ), $block['children'] );
+		$this->assertNull( $block['component'] );
+	}
+
+	public function test_block_names_the_component_instance() {
+		$page = '<!-- wp:divi/section {"globalModule":"5"} --><!-- wp:divi/row /--><!-- /wp:divi/section -->';
+		$this->assertSame( '1', Inspector::block( $page, '1' )['component'] );
+		$this->assertSame( '1', Inspector::block( $page, '1.1' )['component'] );
 	}
 
 	public function test_section_example_paths_globals() {
@@ -79,7 +94,7 @@ class InspectorTest extends TestCase {
 		$big  = str_repeat( '} ', 600000 );
 		$page = '<!-- wp:divi/placeholder --><!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column --><!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"' . $big . '"}}}} /--><!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section --><!-- /wp:divi/placeholder -->';
 		$tree = Inspector::tree( $page, 6 );
-		$this->assertStringStartsWith( 'SECTION 1', $tree );
-		$this->assertStringContainsString( '      text  } } }', $tree );
+		$this->assertStringStartsWith( '1  SECTION 1', $tree );
+		$this->assertStringContainsString( '      1.1.1.1  text  } } }', $tree );
 	}
 }

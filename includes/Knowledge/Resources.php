@@ -25,6 +25,7 @@ defined( 'ABSPATH' ) || exit;
 final class Resources {
 
 	const GUIDE      = 'divi://guide';
+	const EDITING    = 'divi://guide/editing';
 	const ATTRIBUTES = 'divi://attributes';
 	const INDEX      = 'divi://modules/index';
 	const MODULE     = 'divi://modules/{name}';
@@ -53,6 +54,17 @@ final class Resources {
 					return self::file( 'guide.md' );
 				},
 				'Read first: how to build good Divi 5 pages with these tools (workflow, layout tree format, composition rules, complete examples, safety rules).'
+			)
+		);
+		$registry->add_resource(
+			new Resource(
+				self::EDITING,
+				'Changing part of a Divi page',
+				self::MARKDOWN,
+				static function () {
+					return self::file( 'editing.md' );
+				},
+				'Read before the first divi_edit_layout: steps, block refs, every operation with an example, loops and loop fields, errors.'
 			)
 		);
 		$registry->add_resource(

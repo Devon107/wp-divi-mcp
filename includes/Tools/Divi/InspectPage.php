@@ -7,6 +7,7 @@
 
 namespace WPDM\Tools\Divi;
 
+use WPDM\Divi\EditError;
 use WPDM\Divi\Globals;
 use WPDM\Divi\Inspector;
 use WPDM\Mcp\Context;
@@ -21,14 +22,14 @@ defined( 'ABSPATH' ) || exit;
  */
 final class InspectPage extends Tool {
 
-	const MODES = array( 'tree', 'section', 'example', 'paths', 'globals' );
+	const MODES = array( 'tree', 'block', 'section', 'example', 'paths', 'globals' );
 
 	public function name(): string {
 		return 'divi_inspect_page';
 	}
 
 	public function description(): string {
-		return 'Look inside a page\'s Divi content without downloading it. mode=tree (default): outline of sections/rows/modules with text snippets; sections hidden on every device are marked [HIDDEN] (do not copy their styling). mode=section, n: full attrs of every block in top-level section n (1-based). mode=example, block, n: attrs of the first n instances of a block (e.g. divi/button). mode=paths, block?: every attribute path used per block type with a sample value. mode=globals: global colors/variables referenced, with their site values.';
+		return 'Look inside a page\'s Divi content without downloading it. mode=tree (default): outline of sections/rows/modules with text snippets, each line starting with the block\'s ref (e.g. 2.1.1.3), which divi_edit_layout uses; sections hidden on every device are marked [HIDDEN] (do not copy their styling). mode=block, ref: full attrs of one block and the refs of its children. mode=section, n: full attrs of every block in top-level section n (1-based). mode=example, block, n: attrs of the first n instances of a block (e.g. divi/button). mode=paths, block?: every attribute path used per block type with a sample value. mode=globals: global colors/variables referenced, with their site values. Every mode returns content_hash, the base_hash of divi_edit_layout.';
 	}
 
 	public function input_schema(): array {
@@ -42,7 +43,11 @@ final class InspectPage extends Tool {
 				'mode'    => array(
 					'type'        => 'string',
 					'enum'        => self::MODES,
-					'description' => 'tree (default), section, example, paths or globals.',
+					'description' => 'tree (default), block, section, example, paths or globals.',
+				),
+				'ref'     => array(
+					'type'        => 'string',
+					'description' => 'block (required): ref from mode=tree, e.g. "2.1.1.3".',
 				),
 				'n'       => array(
 					'type'        => 'integer',
@@ -74,11 +79,22 @@ final class InspectPage extends Tool {
 		$content = (string) get_post_field( 'post_content', $post->ID, 'raw' );
 		$mode    = $args['mode'] ?? 'tree';
 		$out     = array(
-			'post_id' => $post->ID,
-			'mode'    => $mode,
+			'post_id'      => $post->ID,
+			'mode'         => $mode,
+			'content_hash' => hash( 'sha256', $content ),
 		);
 
 		switch ( $mode ) {
+			case 'block':
+				if ( ! isset( $args['ref'] ) ) {
+					throw new ToolError( 'mode=block needs ref (a block ref from mode=tree, e.g. "2.1.1.3").', 'invalid_argument' );
+				}
+				try {
+					$out['block'] = Inspector::block( $content, $args['ref'] );
+				} catch ( EditError $e ) {
+					throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
+				}
+				return $out;
 			case 'section':
 				if ( ! isset( $args['n'] ) ) {
 					throw new ToolError( 'mode=section needs n (the section number, 1-based).', 'invalid_argument' );

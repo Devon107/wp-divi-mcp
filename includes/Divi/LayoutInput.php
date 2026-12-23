@@ -79,17 +79,7 @@ final class LayoutInput {
 			if ( ! is_array( $tree ) ) {
 				throw new ToolError( 'layout must be a layout tree object.', 'invalid_input' );
 			}
-			self::check_complexity( $tree );
-			if ( ! isset( $tree['builder_version'] ) && null !== Env::divi_version() ) {
-				$tree['builder_version'] = Env::divi_version();
-			}
-			try {
-				$built = LayoutTree::build( $tree );
-			} catch ( LayoutError $e ) {
-				throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => $e->path() ) );
-			} catch ( \InvalidArgumentException $e ) {
-				throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => '' ) );
-			}
+			$built    = self::build( $tree );
 			$content  = $built['content'];
 			$envelope = $built['envelope'];
 			$images   = $built['images'];
@@ -128,6 +118,68 @@ final class LayoutInput {
 			'report'   => $report,
 			'images'   => $images,
 		);
+	}
+
+	/**
+	 * Resolve the new blocks of a partial edit. Placement is checked for the block that will hold
+	 * them; the page as a whole is validated later.
+	 *
+	 * @param array       $operation Insert operation; exactly one of layout and markup.
+	 * @param string|null $parent    Block that will hold them, e.g. "divi/column"; null = the page.
+	 * @return array{markup: string, envelope: array, images: string[]}
+	 * @throws ToolError invalid_input, too_complex, too_large, invalid_layout.
+	 */
+	public static function fragment( array $operation, ?string $parent ): array {
+		$layout = $operation['layout'] ?? null;
+		$markup = $operation['markup'] ?? null;
+		if ( ( null === $layout ) === ( null === $markup ) ) {
+			throw new ToolError( 'insert needs exactly one of layout (a layout tree whose blocks are the new sections, rows or modules) or markup (block markup).', 'invalid_input' );
+		}
+		if ( null !== $markup ) {
+			if ( ! is_string( $markup ) ) {
+				throw new ToolError( 'markup must be a string of block markup.', 'invalid_input' );
+			}
+			self::check_size( $markup );
+			return array(
+				'markup'   => $markup,
+				'envelope' => self::envelope( $markup ),
+				'images'   => array(),
+			);
+		}
+		if ( ! is_array( $layout ) ) {
+			throw new ToolError( 'layout must be a layout tree object.', 'invalid_input' );
+		}
+		if ( isset( $layout['custom_css'] ) && '' !== $layout['custom_css'] ) {
+			throw new ToolError( 'custom_css is not allowed in a partial edit: it would replace the CSS of the whole page. Use divi_set_page_css.', 'invalid_input' );
+		}
+		$built = self::build( $layout, $parent );
+		return array(
+			'markup'   => $built['fragment'],
+			'envelope' => $built['envelope'],
+			'images'   => $built['images'],
+		);
+	}
+
+	/**
+	 * Build a layout tree for this site's Divi version.
+	 *
+	 * @param array       $tree   Tree.
+	 * @param string|null $parent See LayoutTree::build().
+	 * @return array Result of LayoutTree::build().
+	 * @throws ToolError too_complex, invalid_layout.
+	 */
+	private static function build( array $tree, ?string $parent = null ): array {
+		self::check_complexity( $tree );
+		if ( ! isset( $tree['builder_version'] ) && null !== Env::divi_version() ) {
+			$tree['builder_version'] = Env::divi_version();
+		}
+		try {
+			return LayoutTree::build( $tree, $parent );
+		} catch ( LayoutError $e ) {
+			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => $e->path() ) );
+		} catch ( \InvalidArgumentException $e ) {
+			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => '' ) );
+		}
 	}
 
 	/**
@@ -220,7 +272,7 @@ final class LayoutInput {
 	 * @return void
 	 * @throws ToolError too_large.
 	 */
-	private static function check_size( string $content ): void {
+	public static function check_size( string $content ): void {
 		if ( strlen( $content ) > self::MAX_BYTES ) {
 			throw new ToolError( 'The markup is larger than 8 MB (' . strlen( $content ) . ' bytes).', 'too_large', array( 'bytes' => strlen( $content ) ) );
 		}
