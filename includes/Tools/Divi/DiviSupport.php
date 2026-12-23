@@ -535,6 +535,39 @@ final class DiviSupport {
 		);
 	}
 
+	/**
+	 * @param string $content Stored content.
+	 * @param string $base    Hash the caller worked from.
+	 * @param string $outcome What this means for the page.
+	 * @return void
+	 * @throws ToolError content_changed.
+	 */
+	public static function check_hash( string $content, string $base, string $outcome ): void {
+		$hash = hash( 'sha256', $content );
+		if ( ! hash_equals( $hash, strtolower( $base ) ) ) {
+			throw new ToolError( 'The page changed since it was inspected (base_hash does not match). ' . $outcome . ' Call divi_inspect_page again: the refs may have changed too.', 'content_changed', array( 'content_hash' => $hash ) );
+		}
+	}
+
+	/**
+	 * @param int $post_id Post id.
+	 * @return string Content as it is in the database now.
+	 */
+	public static function stored( int $post_id ): string {
+		clean_post_cache( $post_id );
+		return (string) get_post_field( 'post_content', $post_id, 'raw' );
+	}
+
+	/**
+	 * @param int $post_id Post id.
+	 * @return string|null Warning when another user has the post open.
+	 */
+	public static function lock_warning( int $post_id ): ?string {
+		require_once ABSPATH . 'wp-admin/includes/post.php';
+		$user = get_userdata( (int) wp_check_post_lock( $post_id ) );
+		return $user ? $user->display_name . ' has this page open in the editor; saving there would overwrite this change. Ask them to close or reload it.' : null;
+	}
+
 	// ----- images --------------------------------------------------------------
 
 	/**

@@ -137,8 +137,8 @@ final class EditLayout extends Tool {
 		$post    = DiviSupport::editable_post( $args['post_id'] );
 		DiviSupport::check_published( $post, ! empty( $args['confirm_published'] ) );
 
-		$before = self::stored( $post->ID );
-		self::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
+		$before = DiviSupport::stored( $post->ID );
+		DiviSupport::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
 		try {
 			$originals = array(); // Components whose content went into the edit.
@@ -171,7 +171,7 @@ final class EditLayout extends Tool {
 		$checked  = self::validate( $before, $edit['content'], $envelope );
 		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );
 		$plan     = DiviSupport::plan_assets( $envelope, $images, $args, $ctx );
-		$lock     = self::lock_warning( $post->ID );
+		$lock     = DiviSupport::lock_warning( $post->ID );
 		if ( null !== $lock ) {
 			$warnings[] = $lock;
 		}
@@ -222,16 +222,16 @@ final class EditLayout extends Tool {
 					$content = $editor->apply( $operations )['content'];
 				}
 				foreach ( $originals as $id => $original ) {
-					if ( self::stored( $id ) !== $original ) {
+					if ( DiviSupport::stored( $id ) !== $original ) {
 						throw new ToolError( 'Component ' . $id . ' changed during this edit, so the edit was not written. Try again.', 'content_changed' );
 					}
 				}
-				self::check_hash( self::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
+				DiviSupport::check_hash( DiviSupport::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
 				PostContentWriter::write( $post->ID, $content, false ); // Only the new parts were cleaned: the rest must not change.
 			} catch ( \Throwable $e ) {
 				throw DiviSupport::apply_failure( $e, $post->ID, $done['step'] ?? $step, $backup_id, $done['globals'], $done['uploaded'], false, '' );
 			}
-			$after = self::stored( $post->ID );
+			$after = DiviSupport::stored( $post->ID );
 			if ( $after !== $content ) {
 				$warnings[] = 'WordPress or a plugin changed the content while saving it (HTML filters, for example). Inspect the edited blocks.';
 			}
@@ -394,34 +394,5 @@ final class EditLayout extends Tool {
 			}
 		}
 		return $out;
-	}
-
-	/**
-	 * @param string $content Stored content.
-	 * @param string $base    Hash the caller worked from.
-	 * @param string $outcome What this means for the page.
-	 * @return void
-	 * @throws ToolError content_changed.
-	 */
-	private static function check_hash( string $content, string $base, string $outcome ): void {
-		$hash = hash( 'sha256', $content );
-		if ( ! hash_equals( $hash, strtolower( $base ) ) ) {
-			throw new ToolError( 'The page changed since it was inspected (base_hash does not match). ' . $outcome . ' Call divi_inspect_page again: the refs may have changed too.', 'content_changed', array( 'content_hash' => $hash ) );
-		}
-	}
-
-	private static function stored( int $post_id ): string {
-		clean_post_cache( $post_id );
-		return (string) get_post_field( 'post_content', $post_id, 'raw' );
-	}
-
-	/**
-	 * @param int $post_id Post id.
-	 * @return string|null Warning when another user has the post open.
-	 */
-	private static function lock_warning( int $post_id ): ?string {
-		require_once ABSPATH . 'wp-admin/includes/post.php';
-		$user = get_userdata( (int) wp_check_post_lock( $post_id ) );
-		return $user ? $user->display_name . ' has this page open in the editor; saving there would overwrite this change. Ask them to close or reload it.' : null;
 	}
 }

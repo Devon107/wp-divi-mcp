@@ -57,31 +57,46 @@ final class PostContentWriter {
 	 * @throws ToolError forbidden or update_failed.
 	 */
 	public static function write( int $post_id, string $content, bool $sanitize = true ): void {
-		$kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
 		self::check( $content );
 		if ( $sanitize ) {
 			$content = self::clean( $content );
 		}
+		$result = self::without_kses(
+			static function () use ( $post_id, $content ) {
+				return wp_update_post(
+					wp_slash(
+						array(
+							'ID'           => $post_id,
+							'post_content' => $content,
+						)
+					),
+					true
+				);
+			}
+		);
+		if ( is_wp_error( $result ) ) {
+			throw new ToolError( 'Could not update the post: ' . $result->get_error_message(), 'update_failed' );
+		}
+	}
+
+	/**
+	 * Save without core's content kses, which would escape whole Divi blocks. Only for content
+	 * that went through check() and clean(), or that was already stored.
+	 *
+	 * @param callable $save Saves the post.
+	 * @return mixed What $save returns.
+	 */
+	public static function without_kses( callable $save ) {
+		$kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
 		if ( $kses ) {
 			remove_filter( 'content_save_pre', 'wp_filter_post_kses' );
 		}
 		try {
-			$result = wp_update_post(
-				wp_slash(
-					array(
-						'ID'           => $post_id,
-						'post_content' => $content,
-					)
-				),
-				true
-			);
+			return $save();
 		} finally {
 			if ( $kses ) {
 				add_filter( 'content_save_pre', 'wp_filter_post_kses' );
 			}
-		}
-		if ( is_wp_error( $result ) ) {
-			throw new ToolError( 'Could not update the post: ' . $result->get_error_message(), 'update_failed' );
 		}
 	}
 

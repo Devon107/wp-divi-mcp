@@ -9,6 +9,7 @@ namespace WPDM\Divi;
 
 use WPDM\I18n\Languages;
 use WPDM\Mcp\ToolError;
+use WPDM\Tools\WordPress\PostContentWriter;
 
 defined( 'ABSPATH' ) || exit;
 
@@ -309,6 +310,81 @@ final class Components {
 			throw new ToolError( 'Divi 5 is not active on this site.', 'divi_not_active' );
 		}
 		self::check_role( 'divi_library', 'use the Divi Library' );
+	}
+
+	/**
+	 * Refuse users who may not change the original of a component.
+	 *
+	 * @return void
+	 * @throws ToolError divi_not_active, forbidden.
+	 */
+	public static function check_can_edit(): void {
+		self::check_can_use();
+		self::check_role( 'edit_global_library', 'edit global items' );
+	}
+
+	/**
+	 * Refuse users who may not add a component.
+	 *
+	 * @return void
+	 * @throws ToolError divi_not_active, forbidden.
+	 */
+	public static function check_can_create(): void {
+		self::check_can_edit();
+		$type = get_post_type_object( self::POST_TYPE );
+		if ( ! current_user_can( $type->cap->create_posts ) || ! current_user_can( $type->cap->publish_posts ) ) {
+			throw new ToolError( 'You are not allowed to publish items in the Divi Library.', 'forbidden' );
+		}
+	}
+
+	/**
+	 * Add a published component to the Divi Library. The caller checked the permissions, the
+	 * markup and the name.
+	 *
+	 * @param string $name   Title.
+	 * @param string $markup Its main block.
+	 * @param string $block  Name of that block.
+	 * @param string $width  regular or fullwidth.
+	 * @return int Id.
+	 * @throws ToolError create_failed. Nothing is left behind.
+	 */
+	public static function create( string $name, string $markup, string $block, string $width ): int {
+		$type = self::type_of( $block );
+		$meta = array(
+			'_et_pb_use_builder'         => 'on',
+			'_et_pb_use_divi_5'          => 'on',
+			'_et_pb_built_for_post_type' => 'page',
+		);
+		if ( 'module' === $type ) {
+			$meta['_et_pb_module_type'] = $block;
+		}
+		$post = array(
+			'post_type'    => self::POST_TYPE,
+			'post_status'  => 'publish',
+			'post_title'   => $name,
+			'post_content' => '<!-- wp:divi/placeholder -->' . $markup . '<!-- /wp:divi/placeholder -->',
+			'meta_input'   => $meta,
+		);
+		$id   = PostContentWriter::without_kses(
+			static function () use ( $post ) {
+				return wp_insert_post( wp_slash( $post ), true );
+			}
+		);
+		if ( is_wp_error( $id ) || ! $id ) {
+			throw new ToolError( 'Could not create the component: ' . ( is_wp_error( $id ) ? $id->get_error_message() : 'unknown error' ), 'create_failed' );
+		}
+		foreach ( array(
+			'scope'        => 'global',
+			'layout_type'  => $type,
+			'module_width' => $width,
+		) as $taxonomy => $term ) {
+			$set = wp_set_object_terms( $id, $term, $taxonomy );
+			if ( is_wp_error( $set ) ) {
+				wp_delete_post( $id, true );
+				throw new ToolError( 'Could not create the component: ' . $set->get_error_message(), 'create_failed' );
+			}
+		}
+		return (int) $id;
 	}
 
 	private static function check_role( string $permission, string $what ): void {

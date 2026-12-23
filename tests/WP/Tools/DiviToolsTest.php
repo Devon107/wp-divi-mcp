@@ -27,6 +27,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		'divi_list_presets',
 		'divi_save_preset',
 		'divi_list_components',
+		'divi_create_component',
 		'divi_build_layout',
 		'divi_validate_layout',
 		'divi_apply_layout',

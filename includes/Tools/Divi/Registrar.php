@@ -35,6 +35,7 @@ final class Registrar {
 			new ListPresets(),
 			new SavePreset(),
 			new ListComponents(),
+			new CreateComponent(),
 			new BuildLayout(),
 			new ValidateLayout(),
 			new ApplyLayout(),
