@@ -11,7 +11,10 @@
 
 use WPDM\Divi\Catalog;
 use WPDM\Divi\D5;
+use WPDM\Divi\LayoutEditor;
+use WPDM\Divi\LayoutInput;
 use WPDM\Divi\LayoutTree;
+use WPDM\Divi\Loops;
 use WPDM\Divi\Validator;
 use WPDM\Knowledge\Instructions;
 use WPDM\Knowledge\Registrar;
@@ -23,6 +26,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 
 	const STATIC_URIS = array(
 		'divi://guide'         => 'text/markdown',
+		'divi://guide/editing' => 'text/markdown',
 		'divi://attributes'    => 'text/markdown',
 		'divi://modules/index' => 'text/markdown',
 		'divi://schema/layout' => 'application/json',
@@ -97,6 +101,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 
 	public function test_static_resources_read_their_files() {
 		$this->assertSame( self::knowledge( 'guide.md' ), $this->read( 'divi://guide' )['text'] );
+		$this->assertSame( self::knowledge( 'editing.md' ), $this->read( 'divi://guide/editing' )['text'] );
 		$this->assertSame( self::knowledge( 'attributes.md' ), $this->read( 'divi://attributes' )['text'] );
 		$this->assertSame( self::knowledge( 'modules/INDEX.md' ), $this->read( 'divi://modules/index' )['text'] );
 
@@ -244,10 +249,64 @@ class KnowledgeTest extends WP_UnitTestCase {
 
 	public function test_registered_without_divi() {
 		$registry = Registrar::add( new Registry() );
-		$this->assertCount( 4, $registry->resources() );
+		$this->assertCount( 5, $registry->resources() );
 		$this->assertCount( 1, $registry->resource_templates() );
 		$this->assertCount( 2, $registry->prompts() );
 		$this->assertSame( array(), ( new Registry() )->resources() );
 		$this->assertNotFalse( has_filter( 'wpdm_registry', array( Registrar::class, 'add' ) ) );
+	}
+
+	// ----- editing guide ---------------------------------------------------
+
+	public function test_editing_guide_covers_operations_fields_and_errors() {
+		$text = self::knowledge( 'editing.md' );
+		$all  = array_merge(
+			array_keys( LayoutEditor::FIELDS ),
+			LayoutEditor::POSITIONS,
+			array_keys( D5::LOOP_FIELDS ),
+			Loops::FIELDS,
+			array( 'content_changed', 'conflicting_operations', 'invalid_ref', 'invalid_position', 'component_instance', 'unsupported_content', 'validation_failed', 'confirmation_required' )
+		);
+		foreach ( $all as $word ) {
+			$this->assertStringContainsString( '`' . $word . '`', $text, $word );
+		}
+		$this->assertStringContainsString( 'divi://guide/editing', self::knowledge( 'guide.md' ) );
+		$this->assertStringContainsString( 'divi_edit_layout', Instructions::text() );
+		$this->assertLessThanOrEqual( Instructions::MAX, strlen( Instructions::text() ) );
+	}
+
+	/**
+	 * Every JSON example is the arguments of a call, and works on this page. An example whose
+	 * base_hash says "previous" continues from the one before it.
+	 */
+	public function test_editing_guide_examples_work() {
+		$text    = '<!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"<p>x</p>"}}}} /-->';
+		$section = '<!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column -->' . $text . $text . '<!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->';
+		$page    = '<!-- wp:divi/placeholder -->' . $section . $section . $section . '<!-- /wp:divi/placeholder -->';
+		preg_match_all( '/^```json\n(.*?)\n```$/ms', self::knowledge( 'editing.md' ), $m );
+		$this->assertGreaterThanOrEqual( 6, count( $m[1] ) );
+		$content = $page;
+		$seen    = array();
+		foreach ( $m[1] as $json ) {
+			$args = json_decode( $json, true );
+			$this->assertIsArray( $args, $json );
+			$content = false === strpos( $args['base_hash'], 'previous' ) ? $page : $content;
+			$editor  = new LayoutEditor( $content );
+			foreach ( $args['operations'] as $i => $op ) {
+				$seen[ $op['op'] ] = true;
+				if ( 'insert' === $op['op'] ) {
+					$args['operations'][ $i ]['markup'] = LayoutInput::fragment( $op, $editor->parent_for( $op ) )['markup'];
+					unset( $args['operations'][ $i ]['layout'] );
+				} elseif ( 'set_loop' === $op['op'] && $op['loop'] ) {
+					unset( $op['loop']['include_terms'] ); // The example's category is not on the test site.
+					$args['operations'][ $i ]['loop'] = Loops::from_input( $op['loop'], array( 'post' ) );
+				}
+			}
+			$out = $editor->apply( $args['operations'] );
+			$this->assertSame( array(), $out['warnings'], $json );
+			$this->assertSame( array(), Validator::validate_content( $out['content'] )->errors, $json );
+			$content = $out['content'];
+		}
+		$this->assertCount( count( LayoutEditor::FIELDS ), $seen, implode( ', ', array_keys( $seen ) ) );
 	}
 }
