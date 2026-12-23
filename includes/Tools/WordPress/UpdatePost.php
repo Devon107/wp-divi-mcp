@@ -8,6 +8,7 @@
 namespace WPDM\Tools\WordPress;
 
 use WPDM\Divi\Backups;
+use WPDM\Divi\Components;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
 use WPDM\Mcp\ToolError;
@@ -90,9 +91,9 @@ final class UpdatePost extends Tool {
 		if ( $content_change && PostFormatter::is_divi( $post ) && empty( $args['force'] ) ) {
 			throw new ToolError( 'This post is built with Divi; its content cannot be replaced here. Use divi_apply_layout to change the design, or pass force=true to overwrite it after a backup.', 'divi_content_protected' );
 		}
-		if ( $content_change && empty( $args['confirm_published'] ) && in_array( $post->post_status, self::PUBLISHED, true ) ) {
+		if ( $content_change && empty( $args['confirm_published'] ) && ( in_array( $post->post_status, self::PUBLISHED, true ) || Components::is_shown( $post ) ) ) {
 			throw new ToolError(
-				'Post ' . $post->ID . ' is ' . $post->post_status . '; changing its content would be visible at once. Ask the user, then pass confirm_published=true (the current content is backed up first).',
+				'Post ' . $post->ID . ' is ' . $post->post_status . '; changing its content would be visible at once. ' . ltrim( Components::notice( $post->ID ) . ' ' ) . 'Ask the user, then pass confirm_published=true (the current content is backed up first).',
 				'confirmation_required',
 				array(
 					'post_id' => $post->ID,
@@ -104,6 +105,13 @@ final class UpdatePost extends Tool {
 		$type          = PostSupport::post_type( $post->post_type );
 		$plan          = PostSupport::plan( $type, $args, $post );
 		$previous_date = PostFormatter::summary( $post )['date'];
+		if ( $content_change ) {
+			Components::check_original( $post, (string) ( $plan['post']['post_content'] ?? $args['content'] ) );
+		}
+		$unpublish = 'publish' === $post->post_status && 'publish' !== ( $plan['post']['post_status'] ?? 'publish' );
+		if ( $unpublish || array_intersect( array( 'scope', 'layout_type' ), array_keys( (array) ( $args['terms'] ?? array() ) ) ) ) {
+			Components::check_unused( $post );
+		}
 
 		// Back up only once every check has passed, right before the write.
 		$backup_id = null;
@@ -130,6 +138,9 @@ final class UpdatePost extends Tool {
 			}
 		}
 		PostSupport::apply( $post->ID, $plan, false );
+		if ( $content_change || isset( $plan['post']['post_status'] ) ) {
+			Components::written( $post );
+		}
 
 		$out = PostFormatter::written( get_post( $post->ID ), $args );
 		if ( null !== $backup_id ) {

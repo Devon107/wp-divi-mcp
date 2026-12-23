@@ -7,9 +7,11 @@
 
 namespace WPDM\Tools\Divi;
 
+use WPDM\Divi\Components;
 use WPDM\Divi\LayoutInput;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
+use WPDM\Mcp\ToolError;
 use WPDM\Tools\WordPress\PostSupport;
 
 defined( 'ABSPATH' ) || exit;
@@ -59,6 +61,9 @@ final class ApplyLayout extends Tool {
 		PostSupport::bind_user( $ctx );
 		$args     = PostSupport::validate( $this->input_schema(), $args );
 		$post     = DiviSupport::editable_post( $args['post_id'] );
+		if ( Components::is_component( $post ) ) {
+			throw new ToolError( 'Post ' . $post->ID . ' is the original of a component. Replacing all of it would lose the fields that each page may change; change it with divi_edit_layout.', 'unsupported_content' );
+		}
 		$resolved = LayoutInput::resolve( $args );
 		return DiviSupport::apply( $post, $resolved, $args, $ctx );
 	}

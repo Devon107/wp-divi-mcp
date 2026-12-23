@@ -7,6 +7,7 @@
 
 namespace WPDM\Tools\WordPress;
 
+use WPDM\Divi\Components;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
 use WPDM\Mcp\ToolError;
@@ -64,6 +65,8 @@ final class TrashPost extends Tool {
 		if ( ! EMPTY_TRASH_DAYS ) {
 			throw new ToolError( 'The WordPress trash is disabled on this site (EMPTY_TRASH_DAYS is 0), so trashing would delete permanently. Refusing.', 'trash_disabled' );
 		}
+
+		Components::check_unused( $post );
 
 		$result = wp_trash_post( $post->ID );
 		if ( ! $result ) {

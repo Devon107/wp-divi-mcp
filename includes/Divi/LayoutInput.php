@@ -141,10 +141,11 @@ final class LayoutInput {
 	 *
 	 * @param array       $operation Insert operation; exactly one of layout and markup.
 	 * @param string|null $parent    Block that will hold them, e.g. "divi/column"; null = the page.
+	 * @param callable|null $components See Components::lookup(), which is the default.
 	 * @return array{markup: string, envelope: array, images: string[]}
 	 * @throws ToolError invalid_input, too_complex, too_large, invalid_layout.
 	 */
-	public static function fragment( array $operation, ?string $parent ): array {
+	public static function fragment( array $operation, ?string $parent, ?callable $components = null ): array {
 		$layout = $operation['layout'] ?? null;
 		$markup = $operation['markup'] ?? null;
 		if ( ( null === $layout ) === ( null === $markup ) ) {
@@ -167,7 +168,7 @@ final class LayoutInput {
 		if ( isset( $layout['custom_css'] ) && '' !== $layout['custom_css'] ) {
 			throw new ToolError( 'custom_css is not allowed in a partial edit: it would replace the CSS of the whole page. Use divi_set_page_css.', 'invalid_input' );
 		}
-		$built = self::build( $layout, $parent );
+		$built = self::build( $layout, $parent, $components );
 		return array(
 			'markup'   => $built['fragment'],
 			'envelope' => $built['envelope'],
@@ -180,18 +181,21 @@ final class LayoutInput {
 	 *
 	 * @param array       $tree   Tree.
 	 * @param string|null $parent See LayoutTree::build().
+	 * @param callable|null $components See Components::lookup(), which is the default.
 	 * @return array Result of LayoutTree::build().
 	 * @throws ToolError too_complex, invalid_layout.
 	 */
-	private static function build( array $tree, ?string $parent = null ): array {
+	private static function build( array $tree, ?string $parent = null, ?callable $components = null ): array {
 		self::check_complexity( $tree );
 		if ( ! isset( $tree['builder_version'] ) && null !== Env::divi_version() ) {
 			$tree['builder_version'] = Env::divi_version();
 		}
 		try {
-			return LayoutTree::build( $tree, $parent, Presets::lookup() );
+			return LayoutTree::build( $tree, $parent, Presets::lookup(), $components ?? Components::lookup() );
 		} catch ( LayoutError $e ) {
-			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => $e->path() ) );
+			$cause = $e->getPrevious();
+			$code  = $cause instanceof EditError && 'unknown_component' === $cause->error_code() ? 'unknown_component' : 'invalid_layout';
+			throw new ToolError( $e->getMessage(), $code, array( 'path' => $e->path() ) );
 		} catch ( \InvalidArgumentException $e ) {
 			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => '' ) );
 		}
@@ -240,9 +244,10 @@ final class LayoutInput {
 	}
 
 	/**
-	 * Global color and variable ids the site already has (empty without Divi).
+	 * Global color and variable ids the site already has (empty without Divi), and a check for
+	 * its components.
 	 *
-	 * @return array{colors: string[], variables: string[]}
+	 * @return array{colors: string[], variables: string[], components?: callable}
 	 */
 	public static function site_globals(): array {
 		$out = array(
@@ -252,6 +257,10 @@ final class LayoutInput {
 		if ( ! Env::divi_active() ) {
 			return $out;
 		}
+		$out['components'] = static function ( int $id ): bool {
+			$found = Components::find( $id );
+			return $found && 'publish' === $found['status'];
+		};
 		$globals          = Globals::read();
 		$out['colors']    = array_map( 'strval', array_keys( (array) $globals['colors'] ) );
 		foreach ( (array) $globals['variables'] as $items ) {

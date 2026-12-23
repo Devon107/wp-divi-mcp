@@ -154,6 +154,11 @@ class LayoutTree {
 	private $presets;
 
 	/**
+	 * @var callable|null See build().
+	 */
+	private $components;
+
+	/**
 	 * @var Theme|null Top-level theme (null = Patterns' default Theme).
 	 */
 	private $theme = null;
@@ -168,11 +173,13 @@ class LayoutTree {
 	 * @param string|null   $parent  Block that will hold the blocks, e.g. "divi/column"; null = the page.
 	 * @param callable|null $presets fn( string $module, string $id ): ?array, the attributes of a
 	 *                               preset of the site. Without it, ids are written unchecked.
+	 * @param callable|null $components fn( int $id ): ?array, a published component of the site (see
+	 *                               Components::find()). Without it, component nodes are refused.
 	 * @return array{blocks: Block[], content: string, fragment: string, envelope: array, images: string[]}
 	 *         content is wrapped in divi/placeholder; fragment is not.
 	 * @throws LayoutError On any problem in the tree.
 	 */
-	public static function build( array $tree, ?string $parent = null, ?callable $presets = null ): array {
+	public static function build( array $tree, ?string $parent = null, ?callable $presets = null, ?callable $components = null ): array {
 		$tree = self::normalize( $tree );
 		foreach ( $tree as $key => $unused ) {
 			if ( ! in_array( $key, self::TOP_KEYS, true ) ) {
@@ -204,6 +211,7 @@ class LayoutTree {
 			}
 			$builder          = new self();
 			$builder->presets = $presets;
+			$builder->components = $components;
 			if ( isset( $tree['theme'] ) ) {
 				$builder->theme_overrides = $builder->theme_array( $tree['theme'], 'theme' );
 				$builder->theme           = self::make_theme( $builder->theme_overrides, 'theme' );
@@ -355,6 +363,9 @@ class LayoutTree {
 			throw new LayoutError( $path, 'a helper node has exactly one key, the helper name, e.g. {"text": {"html": "<p>Hi</p>"}}; found keys ' . implode( ', ', array_keys( $node ) ) );
 		}
 		$kind = (string) key( $node );
+		if ( 'component' === $kind ) {
+			return array( $this->component_node( $node[ $kind ], "{$path}.component", $parent ) );
+		}
 		if ( ! in_array( $kind, self::HELPERS, true ) ) {
 			throw new LayoutError( $path, self::unknown_kind_message( $kind ) );
 		}
@@ -415,6 +426,50 @@ class LayoutTree {
 			$block->attrs = D5::merge( $block->attrs, array( 'module' => array( 'advanced' => array( 'loop' => D5::rv( self::loop( $loop, $children, "{$npath}.loop" ) ) ) ) ) );
 		}
 		return $block;
+	}
+
+	/**
+	 * `{"component": {"id": 34, "set"?: {path: value}}}`: shows a component of the site.
+	 *
+	 * @param mixed      $args   Args.
+	 * @param string     $path   Node path.
+	 * @param array|null $parent Parent.
+	 * @return Block
+	 */
+	private function component_node( $args, $path, $parent ) {
+		$args = $this->args_object( $args, $path, 'component' );
+		self::check_keys( $args, array( 'id', 'set' ), $path, 'component' );
+		$id = $args['id'] ?? null;
+		if ( ! is_int( $id ) || $id < 1 ) {
+			throw new LayoutError( "{$path}.id", 'expected the id of a component, a number from divi_list_components; found ' . self::describe( $id ) );
+		}
+		if ( ! $this->components ) {
+			throw new LayoutError( $path, 'a component lives in the Divi Library, so this node needs a site with Divi 5 active' );
+		}
+		$found = ( $this->components )( $id );
+		if ( ! $found ) {
+			$why = "this site has no published component with id {$id} in Divi 5 format; divi_list_components gives the ids";
+			throw new LayoutError( "{$path}.id", $why, new EditError( $why, 'unknown_component', array( 'id' => $id ) ) );
+		}
+		self::check_placement( $found['block'], "component {$id} (" . $found['block'] . ')', $path, $parent );
+		if ( ComponentRef::has_page_content( $found['content'] ) ) {
+			throw new LayoutError( $path, "component {$id} has content of its own on each page, which only the Visual Builder can add; insert it there" );
+		}
+		$set = $args['set'] ?? array();
+		if ( ! self::is_object_value( $set ) && ! self::is_empty( $set ) ) {
+			throw new LayoutError( "{$path}.set", 'expected an object {"attribute path": value}; found ' . self::describe( $set ) );
+		}
+		$values = array();
+		foreach ( self::to_array( $set ) as $key => $value ) {
+			$values[ (string) $key ] = $this->resolve( $value, "{$path}.set.{$key}" );
+		}
+		try {
+			AttrPath::check_list( $values, array() );
+			$markup = ComponentRef::markup( $id, $found['block'], D5::builder_version(), $values, $found['map'], BlockIndex::parse( $found['content'] )->node( '1' )['attrs'] );
+		} catch ( EditError $e ) {
+			throw new LayoutError( "{$path}.set", $e->getMessage(), $e );
+		}
+		return new Block( ComponentRef::BLOCK, BlockIndex::parse( $markup )->node( '1' )['attrs'] );
 	}
 
 	/**
@@ -1037,7 +1092,7 @@ class LayoutTree {
 			return "'{$kind}' is not a node (value helpers such as \$rv go inside args/attrs)";
 		}
 		return "unknown node kind '{$kind}'." . self::suggest( $kind, array_merge( self::HELPERS, self::patterns() ) )
-			. ' Expected a helper (' . implode( ', ', self::HELPERS ) . '), {"pattern": "<name>", "args": {...}} or {"block": "divi/<name>", "attrs": {...}}';
+			. ' Expected a helper (' . implode( ', ', self::HELPERS ) . '), {"component": {"id": ...}}, {"pattern": "<name>", "args": {...}} or {"block": "divi/<name>", "attrs": {...}}';
 	}
 
 	/**

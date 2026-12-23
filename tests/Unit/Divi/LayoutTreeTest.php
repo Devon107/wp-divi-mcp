@@ -699,6 +699,66 @@ JSON;
 		}
 	}
 
+	// ----- component -------------------------------------------------------
+
+	/** Section 1, row 2, text 3 (own text) and divi/fullwidth-header 4. */
+	private static function components(): callable {
+		return static function ( int $id ) {
+			$blocks = array( 1 => 'section', 2 => 'row', 3 => 'text', 4 => 'fullwidth-header', 5 => 'group' );
+			if ( ! isset( $blocks[ $id ] ) ) {
+				return null;
+			}
+			return array(
+				'id'      => $id,
+				'title'   => 'C' . $id,
+				'block'   => 'divi/' . $blocks[ $id ],
+				'content' => '<!-- wp:divi/' . $blocks[ $id ] . ' {' . ( 5 === $id ? '"localChildren":true,' : '' ) . '"content":{"innerContent":{"desktop":{"value":"Base"}}}} /-->',
+				'map'     => 3 === $id ? array( array( 'attrName' => 'content.innerContent' ) ) : array(),
+			);
+		};
+	}
+
+	private static function with_component( array $blocks, ?callable $lookup = null ): string {
+		return LayoutTree::build( array( 'blocks' => $blocks, 'builder_version' => '5.21.0' ), null, null, $lookup ? $lookup : self::components() )['fragment'];
+	}
+
+	private static function component_in_column( array $node ): array {
+		return array( array( 'section' => array( 'children' => array( array( 'row' => array( 'children' => array( array( 'column' => array( 'children' => array( $node ) ) ) ) ) ) ) ) ) );
+	}
+
+	public function test_component_nodes() {
+		$this->assertSame( '<!-- wp:divi/global-layout {"globalModule":"1","blockName":"divi/section","builderVersion":"5.21.0"} /-->', self::with_component( array( array( 'component' => array( 'id' => 1 ) ) ) ) );
+		$this->assertStringContainsString( '{"globalModule":"2","blockName":"divi/row"', self::with_component( array( array( 'section' => array( 'children' => array( array( 'component' => array( 'id' => 2 ) ) ) ) ) ) ) );
+		$own = self::with_component( self::component_in_column( array( 'component' => array( 'id' => 3, 'set' => array( 'content.innerContent.desktop.value' => array( '$content_var' => 'gvid-x' ) ) ) ) ) );
+		$this->assertStringContainsString( '"localAttrOverridePaths":["content.innerContent.desktop.value"]', $own );
+		$this->assertStringContainsString( 'gvid-x', $own );
+	}
+
+	public function test_component_nodes_are_refused_where_their_block_would_be() {
+		foreach ( array(
+			array( array( array( 'component' => array( 'id' => 3 ) ) ), 'top-level blocks must be sections' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 1 ) ) ), 'sections are only allowed' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 5 ) ) ), 'content of its own on each page' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 9 ) ) ), 'no published component with id 9' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => '3' ) ) ), 'expected the id' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 3, 'foo' => 1 ) ) ), "unknown arg 'foo'" ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 3, 'set' => array( 'module.meta.desktop.value' => 1 ) ) ) ), 'content.innerContent.<breakpoint>.<state>' ),
+		) as $case ) {
+			try {
+				self::with_component( $case[0] );
+				$this->fail( 'accepted: ' . $case[1] );
+			} catch ( LayoutError $e ) {
+				$this->assertStringContainsString( $case[1], $e->getMessage() );
+			}
+		}
+	}
+
+	public function test_component_nodes_need_the_site() {
+		$this->expectException( LayoutError::class );
+		$this->expectExceptionMessage( 'needs a site with Divi' );
+		LayoutTree::build( array( 'blocks' => array( array( 'component' => array( 'id' => 1 ) ) ) ) );
+	}
+
 	// ----- preset ----------------------------------------------------------
 
 	private static function with_preset( array $node, ?array $presets = null ): Block {

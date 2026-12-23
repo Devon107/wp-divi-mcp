@@ -24,8 +24,9 @@ attribute shapes are in `divi://attributes`, and each module's settings are in
 | `divi_build_layout` | Build a tree into markup + Portability export and validate it; changes nothing |
 | `divi_validate_layout` | Validate a tree (or markup / export): `{ok, report: {errors, warnings, info}}`; changes nothing |
 | `divi_create_page` | New page, a **draft** unless `status` says otherwise; optionally applies a layout in the same call; returns `post_id`, `view`, `edit_divi` |
-| `divi_edit_layout` | Change part of an existing page: insert, update, move, duplicate or remove blocks, set up loops, assign presets (`divi://guide/editing`) |
+| `divi_edit_layout` | Change part of an existing page: insert, update, move, duplicate or remove blocks, set up loops, assign presets, change or detach components (`divi://guide/editing`) |
 | `divi_list_presets`, `divi_save_preset` | The site's Divi presets (styles shared by many modules): list, create from a module, change (`divi://guide/presets`) |
+| `divi_list_components`, `divi_create_component` | Components (global sections, rows and modules that many pages show): list with their use, create from a block (`divi://guide/components`) |
 | `divi_apply_layout` | Replace a page's Divi design with a layout. `dry_run=true` previews; published pages need `confirm_published=true`; backs up first |
 | `divi_merge_globals` | Add global colors/variables by id (existing values kept unless `overwrite`), `dry_run` to preview |
 | `divi_set_page_css` | Replace a page's custom CSS (backed up first) |
@@ -61,6 +62,7 @@ If you cannot read resources, read any of these with `divi_get_reference {"uri":
 | `divi://guide` | This guide |
 | `divi://guide/editing` | Partial edits and loops |
 | `divi://guide/presets` | Presets: create, assign, change |
+| `divi://guide/components` | Components: create, insert, own values, detach, change the original |
 | `divi://attributes` | Attribute system: breakpoints, states, spacing, background, border, font, globals, rows/columns, icons |
 | `divi://modules/index` | Every module of the installed Divi version |
 | `divi://modules/{name}` | One module (name without `divi/`, e.g. `divi://modules/group`): elements, every Divi 5 setting path with value type/options, defaults. Its "Divi 5 settings" table is authoritative |
@@ -168,7 +170,8 @@ links, phone numbers), and that the page is a draft until they publish it.
 Only when the user asks. To add, change, move, duplicate or remove sections, rows or modules, or
 to set up a loop, use `divi_edit_layout`: it takes only the change and leaves the rest of the page
 as it is. Read `divi://guide/editing` first. For one look shared by many modules, use presets
-(`divi://guide/presets`).
+(`divi://guide/presets`); for the same content in many pages, use components
+(`divi://guide/components`).
 
 `divi_apply_layout` replaces the whole design; keep it for full redesigns. Both back up first (the
 result has `backup_id`), and on a published, scheduled or private page both need
@@ -576,8 +579,9 @@ The pattern defaults are generic. To match a site:
   placeholders are fine for drafts. Always give images a meaningful `alt`. Hot-linked images
   are imported into the media library on apply unless `upload_images: false` (at most 30
   external URLs per apply; the rest keep their URLs and are listed in `images_skipped`).
-- **Site-specific references**: dynamic content with a `post_id` and `divi/global-layout`
-  only work on the site they came from. Use plain URLs.
+- **Site-specific references**: dynamic content with a `post_id` and components (`divi/global-layout`)
+  only work on the site they came from. Use plain URLs, and `{"component": {"id": ...}}` with an id
+  from `divi_list_components`.
 - **HTML**: `text.html` is rich HTML. Without the `unfiltered_html` capability
   (`divi_status` → `can`) WordPress may filter scripts and unusual tags; keep to plain markup and
   use the `code` module only when needed.

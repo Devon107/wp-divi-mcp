@@ -550,4 +550,126 @@ class LayoutEditorTest extends TestCase {
 			$this->fail( 'accepted ' . json_encode( $case ) );
 		}
 	}
+
+	// ----- components ------------------------------------------------------
+
+	const ORIGINAL = '<!-- wp:divi/text {"localAttrsMap":[{"attrName":"content.innerContent"}],"content":{"innerContent":{"desktop":{"value":"Base"}},"size":"43px"}} /-->';
+
+	/** Text component 35 with own text; section component 36 without own fields. */
+	private static function components( int $id ): ?array {
+		$all = array(
+			35 => array( 'id' => 35, 'title' => 'Notice', 'block' => 'divi/text', 'content' => self::ORIGINAL, 'map' => array( array( 'attrName' => 'content.innerContent' ) ) ),
+			37 => array( 'id' => 37, 'title' => 'Card', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section {"localChildren":true} --><!-- wp:divi/row /--><!-- /wp:divi/section -->', 'map' => array() ),
+			38 => array( 'id' => 38, 'title' => 'Slot', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column --><!-- wp:divi/global-slot {"slotId":"s"} /--><!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->', 'map' => array() ),
+			36 => array( 'id' => 36, 'title' => 'Footer', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section {"a":1} --><!-- wp:divi/row {"module":{"advanced":{"loop":{"desktop":{"value":{"enable":"on","loopId":"L1"}}}}}} /--><!-- /wp:divi/section -->', 'map' => array() ),
+		);
+		return $all[ $id ] ?? null;
+	}
+
+	private static function edit_components( string $content, array ...$operations ): array {
+		return ( new LayoutEditor( $content, null, null, array( self::class, 'components_lookup' ) ) )->apply( $operations );
+	}
+
+	public static function components_lookup( int $id ): ?array {
+		return self::components( $id );
+	}
+
+	private function component_error( string $code, string $content, array ...$operations ): string {
+		try {
+			self::edit_components( $content, ...$operations );
+		} catch ( EditError $e ) {
+			$this->assertSame( $code, $e->error_code(), $e->getMessage() );
+			return $e->getMessage();
+		}
+		$this->fail( 'Expected ' . $code );
+	}
+
+	private static function in_page( string $ref ): string {
+		return '<!-- wp:divi/section -->  <!-- wp:divi/row --><!-- wp:divi/column -->' . $ref . '<!-- wp:divi/text {"x": 1} /--><!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->';
+	}
+
+	const REF = '<!-- wp:divi/global-layout {"globalModule":"35","blockName":"divi/text"} /-->';
+
+	public function test_own_values_of_a_component() {
+		$page = self::in_page( self::REF );
+		$out  = self::edit_components( $page, array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( self::TEXT_PATH => 'Mine' ) ) );
+		$own  = '<!-- wp:divi/global-layout {"globalModule":"35","blockName":"divi/text","localAttrs":{"content":{"innerContent":{"desktop":{"value":"Mine"}}}},"localAttrOverridePaths":["' . self::TEXT_PATH . '"]} /-->';
+		$this->assertSame( str_replace( self::REF, $own, $page ), $out['content'] );
+		$this->assertSame( array( array( 'op' => 'update', 'ref' => '1.1.1.1', 'name' => 'divi/global-layout' ) ), $out['touched'] );
+
+		$back = self::edit_components( $out['content'], array( 'op' => 'update', 'ref' => '1.1.1.1', 'unset' => array( self::TEXT_PATH ) ) );
+		$this->assertStringNotContainsString( 'Mine', $back['content'] );
+		$this->assertSame( array(), $back['warnings'] );
+		$again = self::edit_components( $back['content'], array( 'op' => 'update', 'ref' => '1.1.1.1', 'unset' => array( self::TEXT_PATH ) ) );
+		$this->assertStringContainsString( 'has no own ' . self::TEXT_PATH, implode( $again['warnings'] ) );
+	}
+
+	public function test_paths_a_component_does_not_allow() {
+		$message = $this->component_error( 'component_instance', self::in_page( self::REF ), array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( 'content.size' => '1px' ) ) );
+		$this->assertStringContainsString( 'content.innerContent.<breakpoint>.<state>', $message );
+		$section = '<!-- wp:divi/global-layout {"globalModule":"36","blockName":"divi/section"} --><!-- wp:divi/row /--><!-- /wp:divi/global-layout -->';
+		$message = $this->component_error( 'component_instance', $section, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 2 ) ) );
+		$this->assertStringContainsString( 'every page shows the same', $message );
+		$message = $this->component_error( 'component_instance', $section, array( 'op' => 'update', 'ref' => '1.1', 'set' => array( 'a' => 2 ) ) );
+		$this->assertStringContainsString( '"Footer" (36)', $message );
+		$this->assertStringContainsString( 'post_id 36', $message );
+		$this->assertStringContainsString( 'detach', $message );
+	}
+
+	public function test_detach() {
+		$page = self::in_page( str_replace( '"} /-->', '","localAttrs":{"content":{"innerContent":{"desktop":{"value":"Mine"}}}}} /-->', self::REF ) );
+		$out  = self::edit_components( $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ) );
+		$this->assertSame( self::in_page( '<!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"Mine"}},"size":"43px"}} /-->' ), $out['content'] );
+		$this->assertSame( array( array( 'op' => 'detach', 'ref' => '1.1.1.1', 'name' => 'divi/text' ) ), $out['touched'] );
+	}
+
+	public function test_detach_gives_new_loop_ids() {
+		$out = self::edit_components( '<!-- wp:divi/global-layout {"globalModule":"36","blockName":"divi/section"} --><!-- wp:divi/row /--><!-- /wp:divi/global-layout -->', array( 'op' => 'detach', 'ref' => '1' ) );
+		$this->assertStringStartsWith( '<!-- wp:divi/section {"a":1} --><!-- wp:divi/row {', $out['content'] );
+		$this->assertStringContainsString( '"loopId":"', $out['content'] );
+		$this->assertStringNotContainsString( '"L1"', $out['content'] );
+	}
+
+	public function test_detach_is_refused() {
+		$page = self::in_page( self::REF );
+		$this->component_error( 'invalid_argument', $page, array( 'op' => 'detach', 'ref' => '1' ) );
+		$this->component_error( 'unknown_component', str_replace( '"35"', '"99"', $page ), array( 'op' => 'detach', 'ref' => '1.1.1.1' ) );
+		$this->component_error( 'conflicting_operations', $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ), array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( self::TEXT_PATH => 'x' ) ) );
+		$inner = '<!-- wp:divi/global-layout {"globalModule":"36","blockName":"divi/section"} --><!-- wp:divi/row {"localAttrOverridePaths":["a.desktop.value"]} /--><!-- /wp:divi/global-layout -->';
+		$this->component_error( 'unsupported_content', $inner, array( 'op' => 'detach', 'ref' => '1' ) );
+		// Saved by an older Divi, which has no list of own paths.
+		$this->component_error( 'unsupported_content', str_replace( '"localAttrOverridePaths":["a.desktop.value"]', '"localAttrsMap":[{"attrName":"a"}]', $inner ), array( 'op' => 'detach', 'ref' => '1' ) );
+		// What is inside belongs to each page: a copy of the original would lose it.
+		foreach ( array( 37, 38 ) as $id ) {
+			$this->component_error( 'unsupported_content', '<!-- wp:divi/global-layout {"globalModule":"' . $id . '","blockName":"divi/section"} --><!-- wp:divi/row /--><!-- /wp:divi/global-layout -->', array( 'op' => 'detach', 'ref' => '1' ) );
+		}
+		$this->refuses( 'component_instance', $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ) );
+	}
+
+	public function test_the_main_block_of_a_component_stays() {
+		$content = '<!-- wp:divi/placeholder --><!-- wp:divi/section {"localAttrsMap":[]} --><!-- wp:divi/row /--><!-- wp:divi/row /--><!-- /wp:divi/section --><!-- /wp:divi/placeholder -->';
+		$editor  = new LayoutEditor( $content );
+		$editor->protect_root();
+		foreach ( array(
+			array( 'invalid_position', array( 'op' => 'remove', 'ref' => '1' ) ),
+			array( 'invalid_position', array( 'op' => 'duplicate', 'ref' => '1' ) ),
+			array( 'invalid_position', array( 'op' => 'move', 'ref' => '1', 'position' => 'last_child', 'to' => '1.1' ) ),
+			array( 'invalid_position', array( 'op' => 'detach', 'ref' => '1' ) ),
+			array( 'invalid_position', self::insert( 'after', '1', self::NEW_SECTION ) ),
+			array( 'invalid_position', self::insert( 'before', '1', self::NEW_SECTION ) ),
+			array( 'invalid_position', array( 'op' => 'move', 'ref' => '1.1', 'position' => 'after', 'to' => '1' ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'set' => array( 'localAttrsMap' => array() ) ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'unset' => array( 'localAttrsMap' ) ) ),
+			array( 'invalid_argument', array( 'op' => 'update', 'ref' => '1', 'set' => array( 'globalModule' => '3' ) ) ),
+		) as $case ) {
+			try {
+				$editor->apply( array( $case[1] ) );
+				$this->fail( 'accepted ' . json_encode( $case[1] ) );
+			} catch ( EditError $e ) {
+				$this->assertSame( $case[0], $e->error_code(), $e->getMessage() );
+			}
+		}
+		$this->assertStringContainsString( '"a":1', $editor->apply( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1 ) ) ) )['content'] );
+		$editor->apply( array( array( 'op' => 'remove', 'ref' => '1.2' ), array( 'op' => 'duplicate', 'ref' => '1.1' ) ) );
+	}
 }

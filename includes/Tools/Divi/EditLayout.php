@@ -9,6 +9,7 @@ namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\AttrPath;
 use WPDM\Divi\BlockIndex;
+use WPDM\Divi\Components;
 use WPDM\Divi\D5;
 use WPDM\Divi\EditError;
 use WPDM\Divi\IconAlign;
@@ -39,7 +40,7 @@ final class EditLayout extends Tool {
 	}
 
 	public function description(): string {
-		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, set up loops and assign presets. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
+		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, set up loops, assign presets, and change or detach the components it shows. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
 	}
 
 	public function input_schema(): array {
@@ -60,7 +61,7 @@ final class EditLayout extends Tool {
 						'type'        => 'array',
 						'minItems'    => 1,
 						'maxItems'    => LayoutEditor::MAX_OPERATIONS,
-						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop. set_preset: ref, preset, optional clear_styles.',
+						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop. set_preset: ref, preset, optional clear_styles. detach: ref of a component, which becomes an independent copy. On a component, update changes this page\'s own values.',
 						'items'       => array(
 							'type'                 => 'object',
 							'properties'           => array(
@@ -136,28 +137,45 @@ final class EditLayout extends Tool {
 		$post    = DiviSupport::editable_post( $args['post_id'] );
 		DiviSupport::check_published( $post, ! empty( $args['confirm_published'] ) );
 
-		$before = self::stored( $post->ID );
-		self::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
+		$is_original = Components::is_component( $post );
+		if ( $is_original ) {
+			Components::check_can_edit();
+		}
+		$before = DiviSupport::stored( $post->ID );
+		DiviSupport::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
 		try {
-			$editor   = new LayoutEditor( $before, array( self::class, 'clean_value' ), Presets::lookup() );
+			$originals = array(); // Components whose content went into the edit.
+			$lookup    = Components::lookup();
+			$tracked   = null === $lookup ? null : static function ( int $id ) use ( $lookup, &$originals ) {
+				$found = $lookup( $id );
+				if ( $found ) {
+					$originals[ $id ] = $found['content'];
+				}
+				return $found;
+			};
+			$editor    = new LayoutEditor( $before, array( self::class, 'clean_value' ), Presets::lookup(), $tracked );
+			if ( $is_original ) {
+				$editor->protect_root();
+			}
 			$envelope = array(
 				'global_colors'    => array(),
 				'global_variables' => array(),
 			);
 			$images     = array();
 			$notes      = array();
-			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes );
+			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes, $tracked );
 			$edit       = $editor->apply( $operations );
 		} catch ( EditError $e ) {
 			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
 		}
 		LayoutInput::check_size( $edit['content'] );
+		Components::check_original( $post, $edit['content'] );
 
-		$checked  = self::validate( $before, $edit['content'], $envelope );
-		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'] );
+		$checked  = self::validate( $before, $edit['content'], $envelope, $is_original );
+		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );
 		$plan     = DiviSupport::plan_assets( $envelope, $images, $args, $ctx );
-		$lock     = self::lock_warning( $post->ID );
+		$lock     = DiviSupport::lock_warning( $post->ID );
 		if ( null !== $lock ) {
 			$warnings[] = $lock;
 		}
@@ -167,6 +185,10 @@ final class EditLayout extends Tool {
 			'touched'         => $edit['touched'],
 			'existing_errors' => $checked['existing_errors'],
 		);
+		$keep = $is_original ? Components::keep_own_value( $post->ID, $before, $edit['content'] ) : null;
+		if ( $keep ) {
+			$out['keep_own_value'] = $keep; // These posts will not show the change.
+		}
 
 		if ( $dry_run ) {
 			try {
@@ -207,12 +229,21 @@ final class EditLayout extends Tool {
 					}
 					$content = $editor->apply( $operations )['content'];
 				}
-				self::check_hash( self::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
+				$lookup = Components::lookup();
+				foreach ( $originals as $id => $original ) {
+					clean_post_cache( $id );
+					$now = $lookup ? $lookup( $id ) : null; // Null when it is no longer published.
+					if ( ! $now || $now['content'] !== $original ) {
+						throw new ToolError( 'Component ' . $id . ' changed or was removed during this edit, so the edit was not written. Try again.', 'content_changed' );
+					}
+				}
+				DiviSupport::check_hash( DiviSupport::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
 				PostContentWriter::write( $post->ID, $content, false ); // Only the new parts were cleaned: the rest must not change.
 			} catch ( \Throwable $e ) {
 				throw DiviSupport::apply_failure( $e, $post->ID, $done['step'] ?? $step, $backup_id, $done['globals'], $done['uploaded'], false, '' );
 			}
-			$after = self::stored( $post->ID );
+			Components::written( $post );
+			$after = DiviSupport::stored( $post->ID );
 			if ( $after !== $content ) {
 				$warnings[] = 'WordPress or a plugin changed the content while saving it (HTML filters, for example). Inspect the edited blocks.';
 			}
@@ -243,10 +274,11 @@ final class EditLayout extends Tool {
 	 * @param array        $envelope   Collects the globals of the new content.
 	 * @param string[]     $images     Collects its image URLs.
 	 * @param string[]     $notes      Collects warnings.
+	 * @param callable|null $components See Components::lookup().
 	 * @return array
 	 * @throws ToolError With the operation index in data.operation.
 	 */
-	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images, array &$notes ): array {
+	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images, array &$notes, ?callable $components ): array {
 		if ( count( $operations ) > LayoutEditor::MAX_OPERATIONS ) {
 			return $operations; // apply() refuses them.
 		}
@@ -256,7 +288,7 @@ final class EditLayout extends Tool {
 					continue; // apply() names what is wrong.
 				}
 				if ( 'insert' === ( $op['op'] ?? null ) ) {
-					$new = LayoutInput::fragment( $op, $editor->parent_for( $op ) );
+					$new = LayoutInput::fragment( $op, $editor->parent_for( $op ), $components );
 					unset( $op['layout'] );
 					$op['markup'] = PostContentWriter::clean( $new['markup'] );
 					if ( $op['markup'] !== $new['markup'] ) {
@@ -311,11 +343,12 @@ final class EditLayout extends Tool {
 	 * @param string $before   Content now.
 	 * @param string $after    Content after the edit.
 	 * @param array  $envelope Globals that come with the edit.
+	 * @param bool   $is_original The post is the original of a component.
 	 * @return array{existing_errors: int, warnings: string[]} warnings: only new ones.
 	 * @throws ToolError validation_failed.
 	 */
-	private static function validate( string $before, string $after, array $envelope ): array {
-		$site = LayoutInput::site_globals();
+	private static function validate( string $before, string $after, array $envelope, bool $is_original ): array {
+		$site = LayoutInput::site_globals() + array( 'original' => $is_original );
 		$old  = Validator::validate_content( $before, null, false, $site );
 		foreach ( $envelope['global_colors'] as $color ) {
 			$site['colors'][] = (string) ( $color[0] ?? '' );
@@ -375,34 +408,5 @@ final class EditLayout extends Tool {
 			}
 		}
 		return $out;
-	}
-
-	/**
-	 * @param string $content Stored content.
-	 * @param string $base    Hash the caller worked from.
-	 * @param string $outcome What this means for the page.
-	 * @return void
-	 * @throws ToolError content_changed.
-	 */
-	private static function check_hash( string $content, string $base, string $outcome ): void {
-		$hash = hash( 'sha256', $content );
-		if ( ! hash_equals( $hash, strtolower( $base ) ) ) {
-			throw new ToolError( 'The page changed since it was inspected (base_hash does not match). ' . $outcome . ' Call divi_inspect_page again: the refs may have changed too.', 'content_changed', array( 'content_hash' => $hash ) );
-		}
-	}
-
-	private static function stored( int $post_id ): string {
-		clean_post_cache( $post_id );
-		return (string) get_post_field( 'post_content', $post_id, 'raw' );
-	}
-
-	/**
-	 * @param int $post_id Post id.
-	 * @return string|null Warning when another user has the post open.
-	 */
-	private static function lock_warning( int $post_id ): ?string {
-		require_once ABSPATH . 'wp-admin/includes/post.php';
-		$user = get_userdata( (int) wp_check_post_lock( $post_id ) );
-		return $user ? $user->display_name . ' has this page open in the editor; saving there would overwrite this change. Ask them to close or reload it.' : null;
 	}
 }

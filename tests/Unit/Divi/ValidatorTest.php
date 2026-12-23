@@ -422,4 +422,17 @@ class ValidatorTest extends TestCase {
 	public function test_block_scanner_matches_regex( $content ) {
 		$this->assertSame( self::regex_scan( $content ), BlockScanner::scan( $content ) );
 	}
+
+	public function test_components_are_checked_when_the_site_is_known() {
+		$content = '<!-- wp:divi/global-layout {"globalModule":"1","blockName":"divi/section"} /--><!-- wp:divi/global-layout {"globalModule":"2","blockName":"divi/section"} /-->';
+		$site    = array(
+			'components' => static function ( int $id ) {
+				return 1 === $id;
+			},
+		);
+		$known   = Validator::validate_content( $content, null, false, $site )->warnings;
+		$this->assertCount( 1, preg_grep( '/component/', $known ) );
+		$this->assertStringContainsString( 'component 2 is missing or not published on this site', implode( "\n", $known ) );
+		$this->assertCount( 2, preg_grep( '/source site/', Validator::validate_content( $content )->warnings ) );
+	}
 }

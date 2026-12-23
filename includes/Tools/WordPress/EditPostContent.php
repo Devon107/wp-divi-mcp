@@ -9,6 +9,7 @@ namespace WPDM\Tools\WordPress;
 
 use WPDM\Divi\Backups;
 use WPDM\Divi\BlockScanner;
+use WPDM\Divi\Components;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
 use WPDM\Mcp\ToolError;
@@ -86,9 +87,9 @@ final class EditPostContent extends Tool {
 		if ( 'trash' === $post->post_status ) {
 			throw new ToolError( 'Post ' . $post->ID . ' is in the trash. Restore it with restore_post first.', 'invalid_state' );
 		}
-		if ( empty( $args['confirm_published'] ) && in_array( $post->post_status, UpdatePost::PUBLISHED, true ) ) {
+		if ( empty( $args['confirm_published'] ) && ( in_array( $post->post_status, UpdatePost::PUBLISHED, true ) || Components::is_shown( $post ) ) ) {
 			throw new ToolError(
-				'Post ' . $post->ID . ' is ' . $post->post_status . '; editing its content would be visible at once. Ask the user, then pass confirm_published=true (the current content is backed up first).',
+				'Post ' . $post->ID . ' is ' . $post->post_status . '; editing its content would be visible at once. ' . ltrim( Components::notice( $post->ID ) . ' ' ) . 'Ask the user, then pass confirm_published=true (the current content is backed up first).',
 				'confirmation_required',
 				array(
 					'post_id' => $post->ID,
@@ -118,6 +119,8 @@ final class EditPostContent extends Tool {
 			throw new ToolError( 'The edited content is not valid UTF-8.', 'invalid_argument' );
 		}
 
+		Components::check_original( $post, $after );
+
 		$backup_id = Backups::save(
 			'post_content',
 			$post->ID,
@@ -131,6 +134,7 @@ final class EditPostContent extends Tool {
 		);
 
 		PostContentWriter::write( $post->ID, $after );
+		Components::written( $post );
 
 		$updated = get_post( $post->ID );
 		return array_merge(

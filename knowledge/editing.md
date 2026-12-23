@@ -1,7 +1,7 @@
 # Changing part of a Divi page
 
 `divi_edit_layout` inserts, changes, moves, duplicates and removes sections, rows and modules, and
-sets up loops and assigns presets. You send only the change; the rest of the page stays byte for byte the same. Use
+sets up loops, assigns presets, and changes or detaches the components of the page. You send only the change; the rest of the page stays byte for byte the same. Use
 `divi_apply_layout` only for a new page or a full redesign.
 
 ## 1. Steps
@@ -33,8 +33,9 @@ row's first column, `2.1.1.3` the third module in that column.
   another column structure, insert a new row and remove the old one.
 - Placement follows the rules of a new layout: sections at the top level, rows in sections,
   modules in columns and groups.
-- Nothing inside a component instance (global item, `mode: "block"` gives the ref of the instance in `component`) can
-  change; the whole instance can be moved, duplicated or removed.
+- Nothing inside a component instance (global item, `mode: "block"` gives the ref of the instance in
+  `component`) can change here. The whole instance can be moved, duplicated, removed or detached, and
+  `update` on it changes the values that this page may have of its own (`divi://guide/components`).
 
 ## 3. Operations
 
@@ -149,6 +150,10 @@ for that module type. More in `divi://guide/presets`.
 }
 ```
 
+### `detach`
+Replaces a component (`ref` of the instance) with an independent copy that looks the same. See
+`divi://guide/components`.
+
 ## 4. Loop fields
 
 Inside a looped block, `$loop_field` writes a value of the current post. It works in `layout` and
@@ -225,7 +230,8 @@ Every error leaves the page as it was, and names the operation when one is to bl
 | `invalid_ref` | There is no such block. Inspect again |
 | `invalid_position` | That block cannot go there, or a column would have to change. Follow the message |
 | `conflicting_operations` | Two operations concern the same block. Use separate calls |
-| `component_instance` | The block belongs to a component. Tell the user: a change there affects every page that uses it |
+| `component_instance` | The block belongs to a component. Edit the original (it affects every page that shows it: ask the user) or `detach` it |
+| `unknown_component` | The site has no published component with that id. See `divi_list_components` |
 | `unknown_preset` | The site has no preset with that id for that module type. See `divi_list_presets` |
 | `unsupported_content` | Not a Divi 5 page, damaged markup, a nested loop, or a loop over something other than posts |
 | `invalid_layout`, `invalid_argument` | A mistake in `layout`, a path or a field; the message has its place |
