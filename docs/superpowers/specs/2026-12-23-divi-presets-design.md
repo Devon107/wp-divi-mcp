@@ -1,6 +1,6 @@
 # Divi presets (v0.5) — design
 
-Date: 2026-12-23. Status: waiting for the owner's approval.
+Date: 2026-12-23. Status: approved by the owner on 2026-12-23.
 
 ## Why
 
