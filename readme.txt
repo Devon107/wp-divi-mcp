@@ -2,7 +2,7 @@
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.3.1
+Stable tag: 0.4.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,13 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 4. Add the URL to Claude as a custom connector, or use "Download for Claude Desktop" to install a Claude Desktop extension for that connection. The extension runs on your computer, so it also works on hosts that block Anthropic's cloud connector (such as WP Engine).
 
 == Changelog ==
+
+= 0.4.0 =
+* New: `divi_edit_layout` changes part of a Divi page without resending it: insert, update, move, duplicate or remove sections, rows and modules. The rest of the page stays exactly as it was. It backs up first, has a dry run, and refuses the edit if the page changed since it was inspected.
+* New: Divi loops. `divi_edit_layout` can set up, change or turn off a loop over posts, and the `$loop_field` helper writes the title, image, excerpt, date, link, author, terms or a custom field of each post.
+* New: `divi_inspect_page` shows a reference for every block, reads one block with `mode: "block"`, and returns a `content_hash`.
+* New: the reference `divi://guide/editing` explains partial edits and loops, with examples.
+* Tested with Divi 5.21.0.
 
 = 0.3.1 =
 * New: large pages are translated in parts. `i18n_extract` takes `offset` and returns at most 100 segments or about 30 KB of text per call, with `total_segments` and `next_offset`. `i18n_create_translation` takes `stage=true` to keep a batch for 6 hours; the final call without `stage` creates the draft from all batches. Staged batches are dropped if the source page changes.
