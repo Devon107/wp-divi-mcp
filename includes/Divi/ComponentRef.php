@@ -29,13 +29,13 @@ final class ComponentRef {
 	const MAP = 'localAttrsMap';
 
 	/** Keys that tie a block to a component. */
-	const MARKS = array( 'globalModule', self::MAP, self::VALUES, self::PATHS, 'syncNodeId' );
+	const MARKS = array( 'globalModule', 'globalParent', 'globalModuleTemplate', self::MAP, self::VALUES, self::PATHS, 'syncNodeId', 'localModule', 'localChildren', 'blockName' );
 
 	/** What Divi stores about an image file, next to its src. */
 	const IMAGE_FILE = array( 'id', 'srcset', 'sizes', 'width', 'height' );
 
 	/**
-	 * May a page change this path?
+	 * May a page change this path? Existing references may hold shorter ones, see reads().
 	 *
 	 * @param string $path Attribute path.
 	 * @param array  $map  The component's own fields: list of {attrName, subName?}.
@@ -100,7 +100,7 @@ final class ComponentRef {
 		}
 		$out = array();
 		foreach ( $paths as $path ) {
-			if ( is_string( $path ) && ! in_array( '', explode( '.', $path ), true ) && self::allowed( $path, $map ) ) {
+			if ( is_string( $path ) && ! in_array( '', explode( '.', $path ), true ) && self::reads( $path, $map ) ) {
 				$value = AttrPath::get( $values, $path );
 				if ( null !== $value ) {
 					$out[ $path ] = $value;
@@ -109,6 +109,18 @@ final class ComponentRef {
 		}
 		ksort( $out );
 		return $out;
+	}
+
+	/**
+	 * Does the page have anything of its own: values, or presets that it adds?
+	 *
+	 * @param \stdClass $attrs Attributes of the reference.
+	 * @param array     $map   Own fields.
+	 * @return bool
+	 */
+	public static function has_own( \stdClass $attrs, array $map ): bool {
+		$values = $attrs->{self::VALUES} ?? null;
+		return self::own( $attrs, $map ) || ( $values instanceof \stdClass && ( ! empty( $values->localModulePreset ) || self::vars( $values->localGroupPreset ?? null ) || self::vars( $values->localVariableModes ?? null ) ) );
 	}
 
 	/**
@@ -124,17 +136,17 @@ final class ComponentRef {
 	 */
 	public static function change( \stdClass $attrs, array $set, array $unset, array $map, \stdClass $original ): \stdClass {
 		self::refuse_unusual( $attrs );
-		foreach ( array_merge( array_map( 'strval', array_keys( $set ) ), $unset ) as $path ) {
+		$own = self::own( $attrs, $map );
+		foreach ( array_merge( array_map( 'strval', array_keys( $set ) ), array_diff( $unset, array_keys( $own ) ) ) as $path ) {
 			if ( ! self::allowed( $path, $map ) ) {
 				throw new EditError( self::not_allowed( $path, $map ), 'component_instance', array( 'path' => $path ) );
 			}
 		}
-		$own = self::own( $attrs, $map );
 		foreach ( $unset as $path ) {
 			$own = self::without( $own, $path );
 		}
 		foreach ( $set as $path => $value ) {
-			$own = self::without( $own, (string) $path ) + self::leaves( (string) $path, $value );
+			$own = self::with( $own, (string) $path, $value );
 		}
 		ksort( $own );
 
@@ -146,7 +158,7 @@ final class ComponentRef {
 			$mine = array_filter(
 				$own,
 				static function ( $path ) use ( $name ) {
-					return 0 === strpos( $path, $name . '.' );
+					return 0 === strpos( $path . '.', $name . '.' );
 				},
 				ARRAY_FILTER_USE_KEY
 			);
@@ -184,7 +196,25 @@ final class ComponentRef {
 		if ( self::has_page_content( $original ) ) {
 			throw new EditError( 'This component has content of its own on each page, and a copy would lose it. Detach it in the Visual Builder.', 'unsupported_content' );
 		}
-		$index = BlockIndex::parse( $original );
+		return self::clean(
+			$original,
+			static function ( \stdClass $root ) use ( $attrs, $map ) {
+				self::apply( $root, self::own( $attrs, $map ) );
+				self::add_presets( $root, $attrs->{self::VALUES} ?? null );
+			}
+		);
+	}
+
+	/**
+	 * The first block of some content, without what ties it and its inner blocks to a component.
+	 * Components inside it stay as they are.
+	 *
+	 * @param string        $content Markup.
+	 * @param callable|null $change  fn( \stdClass $attrs ): void, changes the first block.
+	 * @return string Markup of one block; blocks without ties stay byte for byte.
+	 */
+	public static function clean( string $content, ?callable $change = null ): string {
+		$index = BlockIndex::parse( $content );
 		$root  = $index->node( '1' );
 		$out   = '';
 		$pos   = $root['start'];
@@ -205,19 +235,19 @@ final class ComponentRef {
 			foreach ( self::MARKS as $key ) {
 				unset( $new->{$key} );
 			}
-			if ( $is_root ) {
-				self::apply( $new, self::own( $attrs, $map ) );
+			if ( $is_root && $change ) {
+				$change( $new );
 			}
 			if ( D5::encode_attrs( $new ) === D5::encode_attrs( $node['attrs'] ) ) {
 				continue;
 			}
-			$tag  = substr( $original, $node['start'], $node['open_end'] - $node['start'] );
+			$tag  = substr( $content, $node['start'], $node['open_end'] - $node['start'] );
 			$raw  = null === $node['raw'] ? '' : trim( $node['raw'] );
 			$from = '' === $raw ? strlen( '<!-- wp:' . $node['name'] ) : strpos( $tag, $raw );
-			$out .= substr( $original, $pos, $node['start'] - $pos ) . substr( $tag, 0, $from ) . ( '' === $raw ? ' ' : '' ) . D5::encode_attrs( $new ) . substr( $tag, $from + strlen( $raw ) );
+			$out .= substr( $content, $pos, $node['start'] - $pos ) . substr( $tag, 0, $from ) . ( '' === $raw ? ' ' : '' ) . D5::encode_attrs( $new ) . substr( $tag, $from + strlen( $raw ) );
 			$pos  = $node['open_end'];
 		}
-		return $out . substr( $original, $pos, $root['end'] - $pos );
+		return $out . substr( $content, $pos, $root['end'] - $pos );
 	}
 
 	/**
@@ -248,11 +278,65 @@ final class ComponentRef {
 			$leaf = substr( $path, 0, -4 );
 			if ( preg_match( '/\A(?:image|imageIcon)\.innerContent\.[^.]+\.[^.]+\.src\z/', $path ) && AttrPath::get( $attrs, $path ) !== $value ) {
 				foreach ( self::IMAGE_FILE as $key ) {
-					AttrPath::unset( $attrs, $leaf . '.' . $key ); // They describe the other file.
+					$old      = AttrPath::get( $attrs, $leaf . '.' . $key );
+					$designed = in_array( $key, array( 'width', 'height' ), true ) && null !== $old && ! is_numeric( $old ); // Such as 50%.
+					if ( ! $designed && ! array_key_exists( $leaf . '.' . $key, $own ) ) {
+						AttrPath::unset( $attrs, $leaf . '.' . $key ); // They describe the other file.
+					}
 				}
 			}
 			AttrPath::set( $attrs, $path, $value );
 		}
+	}
+
+	/**
+	 * Add the presets and color modes that the page gives to the component, after its own ones.
+	 * Divi keeps them apart from the own fields.
+	 *
+	 * @param \stdClass $attrs  Attributes, changed in place.
+	 * @param mixed     $values localAttrs.
+	 * @return void
+	 */
+	private static function add_presets( \stdClass $attrs, $values ): void {
+		if ( ! $values instanceof \stdClass ) {
+			return;
+		}
+		$ids = self::preset_ids( $values->localModulePreset ?? null );
+		if ( $ids ) {
+			$attrs->modulePreset = array_values( array_unique( array_merge( self::preset_ids( $attrs->modulePreset ?? null ), $ids ) ) );
+		}
+		foreach ( self::vars( $values->localGroupPreset ?? null ) as $group => $preset ) {
+			$ids = $preset instanceof \stdClass ? self::preset_ids( $preset->presetId ?? null ) : array();
+			if ( ! $ids ) {
+				continue;
+			}
+			if ( ! ( $attrs->groupPreset ?? null ) instanceof \stdClass ) {
+				$attrs->groupPreset = new \stdClass();
+			}
+			$have                           = $attrs->groupPreset->{$group} ?? null;
+			$have                           = $have instanceof \stdClass ? $have : new \stdClass();
+			$both                           = (object) array_merge( get_object_vars( $preset ), get_object_vars( $have ) );
+			$both->presetId                 = array_values( array_unique( array_merge( self::preset_ids( $have->presetId ?? null ), $ids ) ) );
+			$attrs->groupPreset->{$group} = $both;
+		}
+		if ( self::vars( $values->localVariableModes ?? null ) ) {
+			$attrs->localVariableModes = $values->localVariableModes;
+		}
+	}
+
+	/**
+	 * @param mixed $value One id or a list.
+	 * @return string[]
+	 */
+	private static function preset_ids( $value ): array {
+		return array_values(
+			array_filter(
+				(array) $value,
+				static function ( $id ) {
+					return is_string( $id ) && ! in_array( trim( $id ), array( '', 'default', '_initial' ), true );
+				}
+			)
+		);
 	}
 
 	/**
@@ -265,14 +349,38 @@ final class ComponentRef {
 	private static function inferred( \stdClass $values, array $map ): array {
 		$out = array();
 		foreach ( $map as $entry ) {
+			$sub   = '' === self::sub_name( $entry ) ? '' : '.' . self::sub_name( $entry );
+			$found = array();
 			foreach ( self::vars( AttrPath::get( $values, $entry['attrName'] ) ) as $breakpoint => $states ) {
 				foreach ( array_keys( self::vars( $states ) ) as $state ) {
-					$sub   = self::sub_name( $entry );
-					$out[] = $entry['attrName'] . '.' . $breakpoint . '.' . $state . ( '' === $sub ? '' : '.' . $sub );
+					$path = $entry['attrName'] . '.' . $breakpoint . '.' . $state . $sub;
+					if ( null !== AttrPath::get( $values, $path ) ) {
+						$found[] = $path;
+					}
 				}
 			}
+			$out = array_merge( $out, $found ? $found : array( $entry['attrName'] . $sub ) ); // A field without breakpoints.
 		}
 		return array_unique( $out );
+	}
+
+	/**
+	 * Own values with one more. A value that holds the path is changed inside.
+	 *
+	 * @param array  $own   {path: value}.
+	 * @param string $path  Path.
+	 * @param mixed  $value Value.
+	 * @return array
+	 */
+	private static function with( array $own, string $path, $value ): array {
+		foreach ( $own as $key => $holder ) {
+			if ( 0 === strpos( $path, $key . '.' ) && $holder instanceof \stdClass ) {
+				$own[ $key ] = self::copy( $holder );
+				AttrPath::set( $own[ $key ], substr( $path, strlen( $key ) + 1 ), $value );
+				return $own;
+			}
+		}
+		return self::without( $own, $path ) + self::leaves( $path, $value );
 	}
 
 	/**
@@ -338,6 +446,24 @@ final class ComponentRef {
 			}
 		}
 		return null;
+	}
+
+	/**
+	 * Does Divi use this path of a reference? It also accepts the whole attribute, and its member
+	 * without breakpoint and state.
+	 *
+	 * @param string $path Path.
+	 * @param array  $map  Own fields.
+	 * @return bool
+	 */
+	private static function reads( string $path, array $map ): bool {
+		foreach ( $map as $entry ) {
+			$sub = self::sub_name( $entry );
+			if ( 0 === strpos( $path . '.', $entry['attrName'] . '.' . ( '' === $sub ? '' : $sub . '.' ) ) ) {
+				return true;
+			}
+		}
+		return self::allowed( $path, $map );
 	}
 
 	private static function sub_name( array $entry ): string {

@@ -103,7 +103,7 @@ final class CreateComponent extends Tool {
 			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
 		}
 		$name  = self::name_for( $args['name'] );
-		$bytes = substr( $before, $node['start'], $node['end'] - $node['start'] );
+		$bytes = ComponentRef::clean( substr( $before, $node['start'], $node['end'] - $node['start'] ) ); // Without leftovers of another component.
 		PostContentWriter::check( $replace ? $before : $bytes );
 
 		$out      = array(
@@ -217,8 +217,6 @@ final class CreateComponent extends Tool {
 			$why = 'is a column or an inner row, which Divi cannot keep as a component. Use the row, the section or a module';
 		} elseif ( ! in_array( $node['name'], array( 'divi/section', 'divi/row' ), true ) && ! in_array( $parent, self::HOLDERS, true ) ) {
 			$why = 'is an item of another module. Use the whole module';
-		} elseif ( array_intersect( ComponentRef::MARKS, array_keys( get_object_vars( $node['attrs'] ) ) ) ) {
-			$why = 'has leftovers of another component. Open and save the page in the Visual Builder';
 		}
 		foreach ( null === $why ? $index->nodes() : array() as $inner ) {
 			if ( $inner['component'] && 0 === strpos( $inner['ref'], $node['ref'] . '.' ) ) {

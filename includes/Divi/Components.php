@@ -139,7 +139,7 @@ final class Components {
 					if ( ! isset( $maps[ $id ] ) ) {
 						$maps[ $id ] = self::find( $id )['map'] ?? array();
 					}
-					$own                     = $ref['attrs'] && ComponentRef::own( $ref['attrs'], $maps[ $id ] );
+					$own                     = $ref['attrs'] && ComponentRef::has_own( $ref['attrs'], $maps[ $id ] );
 					$refs[ $post_id ][ $id ] = $own || ! empty( $refs[ $post_id ][ $id ] );
 				}
 				return isset( $refs[ $post_id ] );

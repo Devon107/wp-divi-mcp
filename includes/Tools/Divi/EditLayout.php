@@ -147,18 +147,14 @@ final class EditLayout extends Tool {
 		try {
 			$originals = array(); // Components whose content went into the edit.
 			$lookup    = Components::lookup();
-			$editor    = new LayoutEditor(
-				$before,
-				array( self::class, 'clean_value' ),
-				Presets::lookup(),
-				static function ( int $id ) use ( $lookup, &$originals ) {
-					$found = $lookup ? $lookup( $id ) : null;
-					if ( $found ) {
-						$originals[ $id ] = $found['content'];
-					}
-					return $found;
+			$tracked   = null === $lookup ? null : static function ( int $id ) use ( $lookup, &$originals ) {
+				$found = $lookup( $id );
+				if ( $found ) {
+					$originals[ $id ] = $found['content'];
 				}
-			);
+				return $found;
+			};
+			$editor    = new LayoutEditor( $before, array( self::class, 'clean_value' ), Presets::lookup(), $tracked );
 			if ( $is_original ) {
 				$editor->protect_root();
 			}
@@ -168,7 +164,7 @@ final class EditLayout extends Tool {
 			);
 			$images     = array();
 			$notes      = array();
-			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes );
+			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes, $tracked );
 			$edit       = $editor->apply( $operations );
 		} catch ( EditError $e ) {
 			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
@@ -233,9 +229,12 @@ final class EditLayout extends Tool {
 					}
 					$content = $editor->apply( $operations )['content'];
 				}
+				$lookup = Components::lookup();
 				foreach ( $originals as $id => $original ) {
-					if ( DiviSupport::stored( $id ) !== $original ) {
-						throw new ToolError( 'Component ' . $id . ' changed during this edit, so the edit was not written. Try again.', 'content_changed' );
+					clean_post_cache( $id );
+					$now = $lookup ? $lookup( $id ) : null; // Null when it is no longer published.
+					if ( ! $now || $now['content'] !== $original ) {
+						throw new ToolError( 'Component ' . $id . ' changed or was removed during this edit, so the edit was not written. Try again.', 'content_changed' );
 					}
 				}
 				DiviSupport::check_hash( DiviSupport::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
@@ -275,10 +274,11 @@ final class EditLayout extends Tool {
 	 * @param array        $envelope   Collects the globals of the new content.
 	 * @param string[]     $images     Collects its image URLs.
 	 * @param string[]     $notes      Collects warnings.
+	 * @param callable|null $components See Components::lookup().
 	 * @return array
 	 * @throws ToolError With the operation index in data.operation.
 	 */
-	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images, array &$notes ): array {
+	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images, array &$notes, ?callable $components ): array {
 		if ( count( $operations ) > LayoutEditor::MAX_OPERATIONS ) {
 			return $operations; // apply() refuses them.
 		}
@@ -288,7 +288,7 @@ final class EditLayout extends Tool {
 					continue; // apply() names what is wrong.
 				}
 				if ( 'insert' === ( $op['op'] ?? null ) ) {
-					$new = LayoutInput::fragment( $op, $editor->parent_for( $op ) );
+					$new = LayoutInput::fragment( $op, $editor->parent_for( $op ), $components );
 					unset( $op['layout'] );
 					$op['markup'] = PostContentWriter::clean( $new['markup'] );
 					if ( $op['markup'] !== $new['markup'] ) {

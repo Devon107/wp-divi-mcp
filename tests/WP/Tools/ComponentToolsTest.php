@@ -571,6 +571,101 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$this->ok( 'trash_post', array( 'id' => $free ) );
 	}
 
+	// ----- as Divi does it ------------------------------------------------
+
+	public static function operations_on_a_component(): array {
+		return array(
+			'detach' => array( static function () {
+				return array( 'op' => 'detach', 'ref' => self::REF_AT );
+			} ),
+			'update' => array( static function () {
+				return array( 'op' => 'update', 'ref' => self::REF_AT, 'set' => array( self::TEXT => 'Mine' ) );
+			} ),
+			'insert' => array( static function ( $id ) {
+				return array( 'op' => 'insert', 'ref' => self::REF_AT, 'position' => 'after', 'layout' => array( 'blocks' => array( array( 'component' => array( 'id' => $id ) ) ) ) );
+			} ),
+		);
+	}
+
+	/** @dataProvider operations_on_a_component */
+	public function test_an_original_trashed_or_changed_during_the_edit( callable $operation ) {
+		foreach ( array( array( 'post_status' => 'trash' ), array( 'post_content' => ComponentsTest::own_text( 'Changed' ) ) ) as $change ) {
+			$text = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+			$page = ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft' ) );
+			$old  = self::raw( $page );
+			$hook = static function () use ( $text, $change ) {
+				global $wpdb;
+				$wpdb->update( $wpdb->posts, $change, array( 'ID' => $text ) );
+			};
+			add_action( 'save_post_wpdm_backup', $hook );
+			$this->refuses( 'content_changed', 'divi_edit_layout', self::edit_args( $page, array( $operation( $text ) ) ) );
+			remove_action( 'save_post_wpdm_backup', $hook );
+			$this->assertSame( $old, self::raw( $page ) );
+		}
+	}
+
+	/** Our copy has the same attributes as Divi's own detach (5.21). */
+	public function test_detach_equals_the_one_of_divi() {
+		$divi = 'ET\Builder\Packages\GlobalLayout\GlobalLayout';
+		if ( ! method_exists( $divi, 'detach_component_references' ) ) {
+			$this->markTestSkipped( 'This Divi has no detach of its own on the server.' );
+		}
+		$text   = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$image  = ComponentsTest::component( '<!-- wp:divi/image {"localAttrsMap":[{"attrName":"image.innerContent"}],"builderVersion":"' . ET_BUILDER_VERSION . '","image":{"innerContent":{"desktop":{"value":{"src":"http://x.test/a.jpg","id":"5","width":"10","height":"11"}}}}} /-->' );
+		$legacy = ComponentsTest::component( 'x' );
+		$d4     = '[et_pb_section fb_built="1" _builder_version="4.27.0"][et_pb_row _builder_version="4.27.0"][et_pb_column type="4_4" _builder_version="4.27.0"][et_pb_text _builder_version="4.27.0"]<p>Base</p>[/et_pb_text][/et_pb_column][/et_pb_row][/et_pb_section]';
+		$new    = ET\Builder\Packages\Conversion\Conversion::maybeConvertContent( $d4, true, $legacy );
+		$this->assertStringContainsString( 'globalParent', $new );
+		wp_update_post( wp_slash( array( 'ID' => $legacy, 'post_content' => $new ) ) );
+
+		$mine  = array( 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => 'MINE' ) ) ) );
+		$file  = array( 'src' => 'http://x.test/b.jpg', 'id' => '9', 'alt' => 'B', 'width' => '99' );
+		$paths = array();
+		foreach ( array_keys( $file ) as $key ) {
+			$paths[] = 'image.innerContent.desktop.value.' . $key;
+		}
+		foreach ( array(
+			'legacy' => array( $legacy, 'divi/section', array() ),
+			'preset' => array( $text, 'divi/text', array( 'localAttrs' => array( 'localModulePreset' => array( 'abc' ), 'localGroupPreset' => array( 'g' => array( 'groupName' => 'n', 'presetId' => array( 'p' ) ) ) ) + $mine, 'localAttrOverridePaths' => array( self::TEXT ) ) ),
+			'whole'  => array( $text, 'divi/text', array( 'localAttrs' => $mine, 'localAttrOverridePaths' => array( 'content.innerContent' ) ) ),
+			'image'  => array( $image, 'divi/image', array( 'localAttrs' => array( 'image' => array( 'innerContent' => array( 'desktop' => array( 'value' => $file ) ) ) ), 'localAttrOverridePaths' => $paths ) ),
+		) as $name => list( $id, $block, $attrs ) ) {
+			$ref  = '<!-- wp:divi/global-layout ' . wp_json_encode( array( 'globalModule' => (string) $id, 'blockName' => $block, 'builderVersion' => ET_BUILDER_VERSION ) + $attrs ) . ' /-->';
+			$page = self::factory()->post->create( array( 'post_type' => 'page', 'post_status' => 'draft', 'post_content' => wp_slash( '<!-- wp:divi/placeholder -->' . ( 'legacy' === $name ? $ref : ComponentsTest::ref( $id ) ) . '<!-- /wp:divi/placeholder -->' ) ) );
+			if ( 'legacy' !== $name ) {
+				$page = ComponentsTest::page( $ref, array( 'post_status' => 'draft' ) );
+			}
+			$theirs = self::blocks( $divi::detach_component_references( self::raw( $page ), $id, $page ) );
+			$this->ok( 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'detach', 'ref' => 'legacy' === $name ? '1' : self::REF_AT ) ) ) );
+			if ( 'legacy' === $name ) { // Divi's one also converts it to the current format.
+				$this->assertSame( array_column( $theirs, 0 ), array_column( self::blocks( self::raw( $page ) ), 0 ) );
+				$this->assertStringNotContainsString( 'global', self::raw( $page ) );
+				continue;
+			}
+			foreach ( $theirs as $block ) {
+				unset( $block[1]->localModulePreset, $block[1]->localGroupPreset ); // Divi leaves them; they mean nothing outside a component.
+			}
+			$this->assertEquals( $theirs, self::blocks( self::raw( $page ) ), $name );
+		}
+	}
+
+	/** Names and attributes of all blocks. */
+	private static function blocks( string $content ): array {
+		$out = array();
+		foreach ( \WPDM\Divi\BlockIndex::parse( $content )->nodes() as $node ) {
+			$out[] = array( $node['name'], $node['attrs'] );
+		}
+		return $out;
+	}
+
+	public function test_a_new_original_has_no_ties_to_another_component() {
+		$block = '<!-- wp:divi/group {"globalParent":77,"a":1} --><!-- wp:divi/text {"syncNodeId":"u","globalParent":77,"b":  2} /--><!-- /wp:divi/group -->';
+		$page  = ComponentsTest::page( $block, array( 'post_status' => 'draft' ) );
+		$out   = $this->ok( 'divi_create_component', array( 'name' => 'Clean', 'from' => self::from( $page, self::REF_AT ) ) );
+		$this->assertSame( array(), $out['warnings'] );
+		$this->assertStringContainsString( '<!-- wp:divi/group {"a":1} --><!-- wp:divi/text {"b":2} /--><!-- /wp:divi/group -->', self::raw( $out['component']['id'] ) );
+	}
+
 	// ----- guide -----------------------------------------------------------
 
 	/** Every example of the guide is a call that works, one after the other, on this page. */

@@ -162,4 +162,57 @@ class ComponentRefTest extends TestCase {
 		$copy = ComponentRef::detach( $attrs, self::ORIGINAL, self::MAP );
 		$this->assertSame( $value, AttrPath::get( BlockIndex::parse( $copy )->node( '1' )['attrs'], self::TEXT ) );
 	}
+
+	/** Divi's converter writes globalParent in every block of a component that came from Divi 4. */
+	public function test_detach_removes_every_tie() {
+		$original = '<!-- wp:divi/section {"localAttrsMap":[],"a":1} --><!-- wp:divi/row {"globalParent":35,"b":1} --><!-- wp:divi/column {"globalModuleTemplate":"35","localModule":true} /--><!-- /wp:divi/row --><!-- /wp:divi/section -->';
+		$this->assertSame(
+			'<!-- wp:divi/section {"a":1} --><!-- wp:divi/row {"b":1} --><!-- wp:divi/column {} /--><!-- /wp:divi/row --><!-- /wp:divi/section -->',
+			ComponentRef::detach( new \stdClass(), $original, array() )
+		);
+	}
+
+	public function test_detach_keeps_the_presets_of_the_page() {
+		$original = '<!-- wp:divi/text {"modulePreset":["m1"],"groupPreset":{"g":{"groupName":"font","presetId":["g1"]}}} /-->';
+		$ref      = self::attrs( '{"localAttrs":{"modulePreset":["m1","m2"],"localModulePreset":["m1","m2","default"],"localGroupPreset":{"g":{"presetId":["g2"]},"h":{"groupName":"box","presetId":"h1"},"i":{"presetId":[]}},"localVariableModes":{"c":"dark"}},"localAttrOverridePaths":[]}' );
+		$attrs    = BlockIndex::parse( ComponentRef::detach( $ref, $original, array() ) )->node( '1' )['attrs'];
+		$this->assertEquals( self::attrs( '{"modulePreset":["m1","m2"],"groupPreset":{"g":{"groupName":"font","presetId":["g1","g2"]},"h":{"groupName":"box","presetId":["h1"]}},"localVariableModes":{"c":"dark"}}' ), $attrs );
+		$this->assertTrue( ComponentRef::has_own( $ref, array() ) );
+		$this->assertFalse( ComponentRef::has_own( self::attrs( '{"localAttrs":{"modulePreset":["m1"],"localModulePreset":[]}}' ), array() ) );
+	}
+
+	/** Divi also accepts a path that names the whole attribute, or its member without a breakpoint. */
+	public function test_paths_without_breakpoint_are_own_values() {
+		$whole = '{"localAttrs":{"content":{"innerContent":{"desktop":{"value":"Mine"}}}},"localAttrOverridePaths":["content.innerContent"]}';
+		$this->assertTrue( ComponentRef::has_own( self::attrs( $whole ), self::MAP ) );
+		$copy = BlockIndex::parse( ComponentRef::detach( self::attrs( $whole ), self::ORIGINAL, self::MAP ) )->node( '1' )['attrs'];
+		$this->assertSame( '{"desktop":{"value":"Mine"}}', D5::encode_attrs( $copy->content->innerContent ) ); // No phone: the page has the whole attribute.
+
+		$map = array_merge( self::MAP, array( array( 'attrName' => 'title', 'subName' => 'text' ) ) );
+		$new = self::change( $whole, array( 'title.desktop.value.text' => 'T' ), array(), $map );
+		$this->assertSame( array( 'content.innerContent', 'title.desktop.value.text' ), $new->localAttrOverridePaths );
+		$this->assertSame( '{"desktop":{"value":"Mine"}}', D5::encode_attrs( $new->localAttrs->content->innerContent ) );
+
+		$new = self::change( $whole, array( 'content.innerContent.phone.value' => 'P' ) );
+		$this->assertSame( '{"desktop":{"value":"Mine"},"phone":{"value":"P"}}', D5::encode_attrs( ComponentRef::own( $new, self::MAP )['content.innerContent'] ) );
+
+		$this->assertSame( array( 'title.text' => 'D' ), ComponentRef::own( self::attrs( '{"localAttrs":{"title":{"text":"D"}}}' ), $map ) );
+		$this->assertSame( array(), self::change( $whole, array(), array( 'content.innerContent' ) )->localAttrOverridePaths );
+	}
+
+	public function test_detach_keeps_the_own_image_data() {
+		$map      = array( array( 'attrName' => 'image.innerContent' ) );
+		$original = '<!-- wp:divi/image {"image":{"innerContent":{"desktop":{"value":{"src":"a","id":"1","width":"50%","height":"11","sizes":"o"}}}}} /-->';
+		$own      = array( 'src' => 'b', 'id' => '9', 'alt' => 'B', 'height' => '98', 'srcset' => 'q' );
+		$paths    = array();
+		foreach ( array_keys( $own ) as $key ) {
+			$paths[] = 'image.innerContent.desktop.value.' . $key;
+		}
+		$ref   = json_decode( json_encode( array( 'localAttrs' => array( 'image' => array( 'innerContent' => array( 'desktop' => array( 'value' => $own ) ) ) ), 'localAttrOverridePaths' => $paths ) ) );
+		$value = (array) BlockIndex::parse( ComponentRef::detach( $ref, $original, $map ) )->node( '1' )['attrs']->image->innerContent->desktop->value;
+		ksort( $value );
+		$own['width'] = '50%'; // A size that the designer wrote, not the file's.
+		ksort( $own );
+		$this->assertSame( $own, $value );
+	}
 }
