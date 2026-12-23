@@ -26,6 +26,7 @@ final class Resources {
 
 	const GUIDE      = 'divi://guide';
 	const EDITING    = 'divi://guide/editing';
+	const PRESETS    = 'divi://guide/presets';
 	const ATTRIBUTES = 'divi://attributes';
 	const INDEX      = 'divi://modules/index';
 	const MODULE     = 'divi://modules/{name}';
@@ -65,6 +66,17 @@ final class Resources {
 					return self::file( 'editing.md' );
 				},
 				'Read before the first divi_edit_layout: steps, block refs, every operation with an example, loops and loop fields, errors.'
+			)
+		);
+		$registry->add_resource(
+			new Resource(
+				self::PRESETS,
+				'Divi presets',
+				self::MARKDOWN,
+				static function () {
+					return self::file( 'presets.md' );
+				},
+				'Read before the first divi_save_preset: what presets are, how to create, assign and change them, with examples, limits and errors.'
 			)
 		);
 		$registry->add_resource(

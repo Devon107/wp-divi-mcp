@@ -415,4 +415,31 @@ class PresetToolsTest extends WP_UnitTestCase {
 			$this->assertSame( array(), self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'portability' => array( 'presets' => $empty ) + $doc ) )['report']['warnings'] ) );
 		}
 	}
+
+	// ----- guide -----------------------------------------------------------
+
+	/** Every example of the guide is a call that works, one after the other, on this page. */
+	public function test_presets_guide_examples_work() {
+		$page = self::page( self::html( '<p>a</p>', self::font( array( 'size' => '20px' ) ) ) . self::html( '<p>b</p>', self::font( array( 'size' => '20px' ) ) ) );
+		$text = (string) file_get_contents( WPDM_DIR . 'knowledge/presets.md' );
+		preg_match_all( '/^`(divi_\w+)`:\n\n```json\n(.*?)\n```$/ms', $text, $m, PREG_SET_ORDER );
+		$this->assertSame( substr_count( $text, '```json' ), count( $m ), 'each example names its tool' );
+		$this->assertGreaterThanOrEqual( 5, count( $m ) );
+		$id   = '';
+		$seen = array();
+		foreach ( $m as $example ) {
+			$json = strtr( $example[2], array( '<content_hash>' => hash( 'sha256', self::raw( $page ) ), '<presets_hash>' => Presets::hash(), '<preset_id>' => $id ) );
+			$args = json_decode( str_replace( '"post_id": 12', '"post_id": ' . $page, $json ), true );
+			$this->assertIsArray( $args, $json );
+			$out = $this->ok( $example[1], $args );
+			$this->assertSame( array(), $out['warnings'] ?? array(), $json );
+			$id     = $out['id'] ?? $id;
+			$seen[] = $example[1];
+		}
+		$this->assertContains( 'divi_save_preset', $seen );
+		$this->assertContains( 'divi_edit_layout', $seen );
+		foreach ( array( 'unknown_preset', 'presets_changed', 'preset_in_use', 'duplicate_name', 'not_supported', 'unsupported_content', 'forbidden' ) as $code ) {
+			$this->assertStringContainsString( '`' . $code . '`', $text );
+		}
+	}
 }
