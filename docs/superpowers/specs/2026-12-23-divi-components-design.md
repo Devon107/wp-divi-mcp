@@ -75,14 +75,14 @@ Usage covers all post types, the library and Theme Builder layouts, and leaves o
 | `confirm_published` | Needed when `replace` changes a published, scheduled or private page |
 
 - The original gets the block byte for byte. The page looks the same before and after.
-- Refused: a column, a block inside a component, and a block that contains one (`unsupported_content`).
+- Refused: a column, an inner row, a block inside a component, and a block that contains one (`unsupported_content`).
 - A name already used by another component is refused with `duplicate_name`.
 - **A new component has no own fields:** all pages show the same. The result says how to allow them in Divi.
 - Order: checks, dry-run return, page backup, create the original, change the page. If the page cannot be written, the original just created is removed and the error says so.
 
 ### Using a component in a layout
 
-New node in the layout tree: `{"type": "component", "id": 34, "set": {path: value}}`. It works in `divi_create_page`, `divi_apply_layout`, `divi_edit_layout` (`insert`), `divi_validate_layout` and the Theme Builder tools.
+New node in the layout tree: `{"component": {"id": 34, "set": {path: value}}}`, the same form as the other helpers. It works in `divi_create_page`, `divi_apply_layout`, `divi_edit_layout` (`insert`), `divi_validate_layout` and the Theme Builder tools.
 
 - It is placed by the type of its main block: a section component goes at the top level, a row in a section, a module in a column or group.
 - `set` accepts only own fields. Any other path is refused with the list of the ones allowed.
@@ -110,7 +110,7 @@ New node in the layout tree: `{"type": "component", "id": 34, "set": {path: valu
 - `divi_apply_layout` on an original is refused and points to `divi_edit_layout`, because replacing everything would lose the own fields.
 - When an edit changes an own field, the result lists the pages that keep their own value and will not change.
 - After any write to an original, the plugin clears the generated CSS of the whole site. In 5.9.0 the pages otherwise keep the old styles.
-- `trash_post` refuses an original that is in use, with `component_in_use` and the posts that use it. Unused ones can go to the trash.
+- `trash_post` refuses an original that is in use, with `component_in_use` and the posts that use it. `update_post` refuses in the same way to take it out of `publish`. Unused ones can go to the trash.
 - Undo with `divi_restore_backup`, as with any page.
 
 ### Validation
