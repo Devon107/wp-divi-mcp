@@ -91,6 +91,68 @@ final class PresetStyle {
 	}
 
 	/**
+	 * Give a preset new attributes. Only the parts that hold a changed value change, so whatever
+	 * else Divi stored in the preset stays where it was.
+	 *
+	 * @param array $current Preset, or an empty array for a new one.
+	 * @param array $attrs   All of its new attributes.
+	 * @param array $map     Divi's map for the module.
+	 * @return array{attrs: array, styleAttrs: array, renderAttrs: array}
+	 */
+	public static function update( array $current, array $attrs, array $map ): array {
+		$old     = self::by_path( (array) ( $current['attrs'] ?? array() ) );
+		$changed = array();
+		$gone    = array_keys( array_diff_key( $old, self::by_path( $attrs ) ) );
+		foreach ( self::leaves( $attrs ) as list( $keys, $value ) ) {
+			$path = implode( '.', $keys );
+			if ( ! array_key_exists( $path, $old ) || $old[ $path ] !== $value ) {
+				self::put( $changed, $keys, $value );
+				$gone[] = $path;
+			}
+		}
+		$split = self::split( $changed, $map );
+		$out   = array();
+		foreach ( array( 'attrs', 'styleAttrs', 'renderAttrs' ) as $part ) {
+			$out[ $part ] = self::without( (array) ( $current[ $part ] ?? array() ), $gone );
+			foreach ( self::leaves( $split[ $part ] ) as list( $keys, $value ) ) {
+				self::put( $out[ $part ], $keys, $value );
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Paths whose value is not the same in both; missing counts as different.
+	 *
+	 * @param array $a Attributes.
+	 * @param array $b Attributes.
+	 * @return string[]
+	 */
+	public static function changes( array $a, array $b ): array {
+		$a   = self::by_path( $a );
+		$b   = self::by_path( $b );
+		$out = array_keys( array_diff_key( $b, $a ) );
+		foreach ( $a as $path => $value ) {
+			if ( ! array_key_exists( $path, $b ) || $b[ $path ] !== $value ) {
+				$out[] = $path;
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * @param array $attrs Attributes.
+	 * @return array Path => value.
+	 */
+	private static function by_path( array $attrs ): array {
+		$out = array();
+		foreach ( self::leaves( $attrs ) as $leaf ) {
+			$out[ implode( '.', $leaf[0] ) ] = $leaf[1];
+		}
+		return $out;
+	}
+
+	/**
 	 * Parts of a preset that hold a value: styleAttrs and/or renderAttrs; none = not style.
 	 *
 	 * @param string $path Path of the value.

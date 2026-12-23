@@ -154,4 +154,27 @@ class PresetStyleTest extends WP_UnitTestCase {
 			PresetStyle::without( $attrs, array( 'a.b.c', 'a.e.f', 'nope.x', 'g.h' ) )
 		);
 	}
+
+	/** Values that a preset made in Divi holds and we would not put there stay, in the same parts. */
+	public function test_update_touches_only_what_changed() {
+		$level   = array( 'title' => array( 'decoration' => array( 'font' => array( 'font' => self::v( array( 'headingLevel' => 'h3' ) ) ) ) ) );
+		$box     = static function ( string $width, array $more = array() ) {
+			return array( 'module' => array( 'decoration' => array( 'sizing' => self::v( array_merge( array( 'width' => $width ), $more ) ) ) ) );
+		};
+		$current = array(
+			'attrs'       => $level + $box( '10px', array( 'maxWidth' => '9px' ) ),
+			'styleAttrs'  => $box( '10px', array( 'maxWidth' => '9px' ) ),
+			'renderAttrs' => $level,
+		);
+		$new     = $level + $box( '20px', array( 'maxWidth' => '9px' ) );
+		$new['module']['advanced']['text']['text'] = self::v( array( 'orientation' => 'center' ) );
+
+		$out = PresetStyle::update( $current, $new, self::map() );
+		$this->assertEquals( $new, $out['attrs'] );
+		$this->assertEquals( $box( '20px', array( 'maxWidth' => '9px' ) ), $out['styleAttrs'] );
+		$this->assertEquals( $level + array( 'module' => array( 'advanced' => array( 'text' => array( 'text' => self::v( array( 'orientation' => 'center' ) ) ) ) ) ), $out['renderAttrs'] );
+
+		$out = PresetStyle::update( $current, $box( '10px' ), self::map() );
+		$this->assertSame( array( 'attrs' => $box( '10px' ), 'styleAttrs' => $box( '10px' ), 'renderAttrs' => array() ), $out );
+	}
 }
