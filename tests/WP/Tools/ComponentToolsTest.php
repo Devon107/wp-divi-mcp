@@ -171,4 +171,53 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$out = $this->ok( 'divi_apply_layout', array( 'post_id' => $page, 'layout' => self::tree( array( 'component' => array( 'id' => $text ) ) ) ) );
 		$this->assertCount( 1, preg_grep( '/is in es and the page is in en/', $out['warnings'] ) );
 	}
+
+	// ----- own values and detach -------------------------------------------
+
+	const REF_AT = '1.1.1.1';
+
+	private static function raw( int $id ): string {
+		clean_post_cache( $id );
+		return (string) get_post_field( 'post_content', $id, 'raw' );
+	}
+
+	private static function edit_args( int $id, array $operations, array $more = array() ): array {
+		return $more + array( 'post_id' => $id, 'base_hash' => hash( 'sha256', self::raw( $id ) ), 'operations' => $operations );
+	}
+
+	public function test_own_value_and_detach_on_a_page() {
+		$text = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$page = ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft' ) );
+		$this->ok( 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'update', 'ref' => self::REF_AT, 'set' => array( self::TEXT => '<p>Mine & "yours"</p>' ) ) ) ) );
+		$this->assertStringContainsString( '<p>Mine & "yours"</p>', self::render( self::raw( $page ) ) );
+
+		$this->ok( 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'detach', 'ref' => self::REF_AT ) ) ) );
+		$this->assertStringNotContainsString( 'global', self::raw( $page ) );
+		$this->assertStringNotContainsString( 'localAttrs', self::raw( $page ) );
+		wp_update_post( array( 'ID' => $text, 'post_content' => wp_slash( ComponentsTest::own_text( 'Later' ) ) ) );
+		$this->assertStringContainsString( '<p>Mine & "yours"</p>', self::render( self::raw( $page ) ) );
+	}
+
+	public function test_insert_a_component_in_a_page() {
+		$text = ComponentsTest::component( ComponentsTest::text( 'Base' ) );
+		$page = ComponentsTest::page( ComponentsTest::text( 'Other' ), array( 'post_status' => 'draft' ) );
+		$this->ok( 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'insert', 'ref' => self::REF_AT, 'position' => 'after', 'layout' => array( 'blocks' => array( array( 'component' => array( 'id' => $text ) ) ) ) ) ) ) );
+		$this->assertStringContainsString( 'Base', self::render( self::raw( $page ) ) );
+	}
+
+	public function test_an_original_that_changes_during_the_edit() {
+		$text = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$page = ComponentsTest::page( ComponentsTest::ref( $text ), array( 'post_status' => 'draft' ) );
+		$old  = self::raw( $page );
+		// The backup is the last step before the write.
+		add_action(
+			'save_post_wpdm_backup',
+			static function () use ( $text ) {
+				global $wpdb;
+				$wpdb->update( $wpdb->posts, array( 'post_content' => ComponentsTest::own_text( 'Changed' ) ), array( 'ID' => $text ) );
+			}
+		);
+		$this->refuses( 'content_changed', 'divi_edit_layout', self::edit_args( $page, array( array( 'op' => 'detach', 'ref' => self::REF_AT ) ) ) );
+		$this->assertSame( $old, self::raw( $page ) );
+	}
 }

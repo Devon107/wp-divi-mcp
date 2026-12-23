@@ -28,12 +28,13 @@ final class LayoutEditor {
 		'remove'     => array( 'ref' ),
 		'set_loop'   => array( 'ref', 'loop' ),
 		'set_preset' => array( 'ref', 'preset', 'clear_styles' ),
+		'detach'     => array( 'ref' ),
 	);
 
 	const POSITIONS = array( 'before', 'after', 'first_child', 'last_child' );
 
 	/** Operations that take a whole block with everything in it. */
-	const WHOLE = array( 'move', 'duplicate', 'remove' );
+	const WHOLE = array( 'move', 'duplicate', 'remove', 'detach' );
 
 	/** @var BlockIndex */
 	private $index;
@@ -65,16 +66,22 @@ final class LayoutEditor {
 	/** @var callable|null fn( string $module, string $id ): ?array, the attributes of a preset. */
 	private $presets;
 
+	/** @var callable|null fn( int $id ): ?array, a published component of the site. */
+	private $components;
+
 	/**
 	 * @param string        $content Block markup.
 	 * @param callable|null $clean   fn( string $block_name, mixed $value ): mixed. Makes the values
 	 *                               of set safe to store; a changed value gives a warning.
 	 * @param callable|null $presets fn( string $module, string $id ): ?array, the attributes of a
 	 *                               preset of the site. Without it, ids are written unchecked.
+	 * @param callable|null $components fn( int $id ): ?array, a published component of the site
+	 *                               (Components::find()). Without it, components cannot be changed.
 	 * @throws EditError unsupported_content.
 	 */
-	public function __construct( string $content, ?callable $clean = null, ?callable $presets = null ) {
+	public function __construct( string $content, ?callable $clean = null, ?callable $presets = null, ?callable $components = null ) {
 		$this->presets = $presets;
+		$this->components = $components;
 		$this->clean = $clean;
 		$this->index = BlockIndex::parse( $content );
 		if ( ! $this->index->nodes() ) {
@@ -182,6 +189,9 @@ final class LayoutEditor {
 				break;
 			case 'set_preset':
 				$this->set_preset( $op, $node, $i );
+				break;
+			case 'detach':
+				$this->detach( $node );
 				break;
 			case 'remove':
 				$this->check_whole( $node );
@@ -563,22 +573,14 @@ final class LayoutEditor {
 		if ( ! is_array( $set ) || ! is_array( $unset ) || ( ! $set && ! $unset ) ) {
 			throw self::argument( 'update needs set {path: value} and/or unset [paths]' );
 		}
-		$this->refuse_component( $node );
 		AttrPath::check_list( $set, $unset );
+		if ( $this->components && ComponentRef::BLOCK === $node['name'] && ( '' === $node['parent'] || ! $this->component_around( $this->index->node( $node['parent'] ) ) ) ) {
+			$this->update_own( $node, $this->values( $set, self::placed_name( $node ), $i ), array_values( $unset ), $i );
+			return;
+		}
+		$this->refuse_component( $node );
 		$attrs = self::copy( $node['attrs'] );
-		foreach ( $set as $path => $value ) {
-			try {
-				$value = LayoutTree::resolve_value( $value, "operations[{$i}].set.{$path}" );
-			} catch ( LayoutError $e ) {
-				throw self::argument( $e->getMessage() );
-			}
-			if ( $this->clean ) {
-				$clean = ( $this->clean )( $node['name'], $value );
-				if ( D5::encode_attrs( (object) array( 'v' => $clean ) ) !== D5::encode_attrs( (object) array( 'v' => $value ) ) ) {
-					$this->warnings[] = 'operations[' . $i . ']: HTML that your account cannot save was changed or removed in ' . $path;
-				}
-				$value = $clean;
-			}
+		foreach ( $this->values( $set, $node['name'], $i ) as $path => $value ) {
 			AttrPath::set( $attrs, (string) $path, $value );
 		}
 		foreach ( AttrPath::last_first( $unset ) as $path ) {
@@ -592,6 +594,116 @@ final class LayoutEditor {
 			'i'  => $i,
 			'at' => $node['start'],
 		);
+	}
+
+	/**
+	 * Values of set, ready to store.
+	 *
+	 * @param array  $set  {path: value} as given.
+	 * @param string $name Block name.
+	 * @param int    $i    Index of the operation.
+	 * @return array {path: value}
+	 * @throws EditError invalid_argument.
+	 */
+	private function values( array $set, string $name, int $i ): array {
+		foreach ( $set as $path => $value ) {
+			try {
+				$value = LayoutTree::resolve_value( $value, "operations[{$i}].set.{$path}" );
+			} catch ( LayoutError $e ) {
+				throw self::argument( $e->getMessage() );
+			}
+			if ( $this->clean ) {
+				$clean = ( $this->clean )( $name, $value );
+				if ( D5::encode_attrs( (object) array( 'v' => $clean ) ) !== D5::encode_attrs( (object) array( 'v' => $value ) ) ) {
+					$this->warnings[] = 'operations[' . $i . ']: HTML that your account cannot save was changed or removed in ' . $path;
+				}
+				$value = $clean;
+			}
+			$set[ $path ] = $value;
+		}
+		return $set;
+	}
+
+	/**
+	 * Change the values that this page has of its own for a component.
+	 *
+	 * @param array    $node  The block that shows the component.
+	 * @param array    $set   {path: value}.
+	 * @param string[] $unset Paths.
+	 * @param int      $i     Index.
+	 * @return void
+	 * @throws EditError component_instance, unknown_component, unsupported_content.
+	 */
+	private function update_own( array $node, array $set, array $unset, int $i ): void {
+		$found = $this->original( $node );
+		$own   = array_keys( ComponentRef::own( $node['attrs'], $found['map'] ) );
+		$new   = ComponentRef::change( $node['attrs'], $set, $unset, $found['map'], BlockIndex::parse( $found['content'] )->node( '1' )['attrs'] );
+		foreach ( $unset as $path ) {
+			$had = array_filter(
+				$own,
+				static function ( $have ) use ( $path ) {
+					return self::within( $have, $path ) || self::within( $path, $have );
+				}
+			);
+			if ( ! $had ) {
+				$this->warnings[] = 'operations[' . $i . ']: ' . $node['ref'] . ' has no own ' . $path . '; it already shows the value of the component';
+			}
+		}
+		$this->write_attrs( $node, $new );
+		$this->touched[] = array(
+			'op' => 'update',
+			'i'  => $i,
+			'at' => $node['start'],
+		);
+	}
+
+	/**
+	 * Replace the block that shows a component with an independent copy.
+	 *
+	 * @param array $node Block.
+	 * @return void
+	 * @throws EditError invalid_argument, component_instance, unknown_component, unsupported_content.
+	 */
+	private function detach( array $node ): void {
+		$this->check_whole( $node );
+		if ( ComponentRef::BLOCK !== $node['name'] ) {
+			throw self::argument( 'block ' . $node['ref'] . ' does not show a component, so there is nothing to detach' );
+		}
+		$found = $this->original( $node );
+		foreach ( $this->index->nodes() as $inner ) {
+			if ( $inner['ref'] !== $node['ref'] && self::within( $inner['ref'], $node['ref'] ) && ! empty( $inner['attrs']->{ComponentRef::PATHS} ) ) {
+				throw new EditError( 'Block ' . $inner['ref'] . ' inside this component has values of its own on this page, and a copy would lose them. Detach it in the Visual Builder.', 'unsupported_content', array( 'ref' => $inner['ref'] ) );
+			}
+		}
+		$text   = ComponentRef::detach( $node['attrs'], $found['content'], $found['map'] );
+		$text   = Interactions::remap_ids( Loops::remap_ids( $text, array( Loops::class, 'new_id' ) ) );
+		$target = array(
+			'position' => 'before',
+			'anchor'   => $node,
+			'parent'   => null,
+		);
+		$this->splice( $node['start'], $node['end'], '' );
+		$this->put( $target, $text, array( 0 ), 'detach' );
+	}
+
+	/**
+	 * The component that a block shows.
+	 *
+	 * @param array $node Block.
+	 * @return array See Components::find().
+	 * @throws EditError component_instance, unknown_component.
+	 */
+	private function original( array $node ): array {
+		if ( ! $this->components ) {
+			$this->refuse_component( $node );
+		}
+		$id    = $node['attrs']->globalModule ?? null;
+		$id    = is_scalar( $id ) ? (int) $id : 0;
+		$found = ( $this->components )( $id );
+		if ( ! $found ) {
+			throw new EditError( 'Block ' . $node['ref'] . ' shows component ' . $id . ', which this site does not have, is not published or is in Divi 4 format.', 'unknown_component', array( 'ref' => $node['ref'], 'id' => $id ) );
+		}
+		return $found;
 	}
 
 	/**
@@ -753,15 +865,32 @@ final class LayoutEditor {
 	 * @throws EditError component_instance when the node is a component instance or inside one.
 	 */
 	private function refuse_component( array $node ): void {
-		while ( true ) {
-			if ( $node['component'] ) {
-				throw new EditError( 'Block ' . $node['ref'] . ' is an instance of a Divi component (global item), so its content belongs to the component and cannot be edited here. The whole instance can be moved, duplicated or removed.', 'component_instance', array( 'ref' => $node['ref'] ) );
-			}
+		$around = $this->component_around( $node );
+		if ( ! $around ) {
+			return;
+		}
+		$id    = $around['attrs']->globalModule ?? null;
+		$id    = is_scalar( $id ) ? (int) $id : 0;
+		$found = $this->components ? ( $this->components )( $id ) : null;
+		$what  = $found ? 'the component "' . $found['title'] . '" (' . $id . ')' : 'a Divi component (global item)';
+		$next  = $found
+			? 'To change it on every page, edit the original: divi_edit_layout with post_id ' . $id . '. To make this one independent, use the operation detach.'
+			: 'The whole instance can be moved, duplicated or removed.';
+		throw new EditError( 'Block ' . $around['ref'] . ' shows ' . $what . ', so its content cannot be edited here. ' . $next, 'component_instance', array( 'ref' => $around['ref'] ) );
+	}
+
+	/**
+	 * @param array $node Node.
+	 * @return array|null The node itself or the nearest one around it that is a component instance.
+	 */
+	private function component_around( array $node ): ?array {
+		while ( ! $node['component'] ) {
 			if ( '' === $node['parent'] ) {
-				return;
+				return null;
 			}
 			$node = $this->index->node( $node['parent'] );
 		}
+		return $node;
 	}
 
 	private function splice( int $start, int $end, string $text, array $marks = array() ): void {

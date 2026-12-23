@@ -9,6 +9,7 @@ namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\AttrPath;
 use WPDM\Divi\BlockIndex;
+use WPDM\Divi\Components;
 use WPDM\Divi\D5;
 use WPDM\Divi\EditError;
 use WPDM\Divi\IconAlign;
@@ -39,7 +40,7 @@ final class EditLayout extends Tool {
 	}
 
 	public function description(): string {
-		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, set up loops and assign presets. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
+		return 'Change part of a Divi 5 page without sending the rest: insert, update, move, duplicate or remove sections, rows and modules, set up loops, assign presets, and change or detach the components it shows. First call divi_inspect_page: it gives the ref of each block and content_hash (pass it as base_hash). All refs in a call mean the inspected content, and the operations apply all or nothing. Read divi://guide/editing (divi_get_reference) before the first use. The current content is backed up first (backup_id, undo with divi_restore_backup). Published, scheduled or private pages need confirm_published=true. Use this, not divi_apply_layout, to change an existing page.';
 	}
 
 	public function input_schema(): array {
@@ -60,7 +61,7 @@ final class EditLayout extends Tool {
 						'type'        => 'array',
 						'minItems'    => 1,
 						'maxItems'    => LayoutEditor::MAX_OPERATIONS,
-						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop. set_preset: ref, preset, optional clear_styles.',
+						'description' => 'insert: position, ref, layout or markup. update: ref, set and/or unset. move: ref, position, to. duplicate: ref, optional position and to. remove: ref. set_loop: ref, loop. set_preset: ref, preset, optional clear_styles. detach: ref of a component, which becomes an independent copy. On a component, update changes this page\'s own values.',
 						'items'       => array(
 							'type'                 => 'object',
 							'properties'           => array(
@@ -140,7 +141,20 @@ final class EditLayout extends Tool {
 		self::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
 		try {
-			$editor   = new LayoutEditor( $before, array( self::class, 'clean_value' ), Presets::lookup() );
+			$originals = array(); // Components whose content went into the edit.
+			$lookup    = Components::lookup();
+			$editor    = new LayoutEditor(
+				$before,
+				array( self::class, 'clean_value' ),
+				Presets::lookup(),
+				static function ( int $id ) use ( $lookup, &$originals ) {
+					$found = $lookup ? $lookup( $id ) : null;
+					if ( $found ) {
+						$originals[ $id ] = $found['content'];
+					}
+					return $found;
+				}
+			);
 			$envelope = array(
 				'global_colors'    => array(),
 				'global_variables' => array(),
@@ -155,7 +169,7 @@ final class EditLayout extends Tool {
 		LayoutInput::check_size( $edit['content'] );
 
 		$checked  = self::validate( $before, $edit['content'], $envelope );
-		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'] );
+		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );
 		$plan     = DiviSupport::plan_assets( $envelope, $images, $args, $ctx );
 		$lock     = self::lock_warning( $post->ID );
 		if ( null !== $lock ) {
@@ -206,6 +220,11 @@ final class EditLayout extends Tool {
 						}
 					}
 					$content = $editor->apply( $operations )['content'];
+				}
+				foreach ( $originals as $id => $original ) {
+					if ( self::stored( $id ) !== $original ) {
+						throw new ToolError( 'Component ' . $id . ' changed during this edit, so the edit was not written. Try again.', 'content_changed' );
+					}
 				}
 				self::check_hash( self::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
 				PostContentWriter::write( $post->ID, $content, false ); // Only the new parts were cleaned: the rest must not change.
