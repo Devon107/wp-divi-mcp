@@ -152,11 +152,13 @@ class LayoutTree {
 	 * Accepts json_decode() output in either mode (assoc arrays or stdClass objects; decode
 	 * with objects to keep empty `{}` distinct from `[]`).
 	 *
-	 * @param array $tree Tree.
-	 * @return array{blocks: Block[], content: string, envelope: array, images: string[]}
+	 * @param array       $tree   Tree.
+	 * @param string|null $parent Block that will hold the blocks, e.g. "divi/column"; null = the page.
+	 * @return array{blocks: Block[], content: string, fragment: string, envelope: array, images: string[]}
+	 *         content is wrapped in divi/placeholder; fragment is not.
 	 * @throws LayoutError On any problem in the tree.
 	 */
-	public static function build( array $tree ): array {
+	public static function build( array $tree, ?string $parent = null ): array {
 		$tree = self::normalize( $tree );
 		foreach ( $tree as $key => $unused ) {
 			if ( ! in_array( $key, self::TOP_KEYS, true ) ) {
@@ -193,7 +195,7 @@ class LayoutTree {
 			}
 			$blocks = array();
 			foreach ( $tree['blocks'] as $i => $node ) {
-				foreach ( $builder->node( $node, "blocks[{$i}]", null ) as $block ) {
+				foreach ( $builder->node( $node, "blocks[{$i}]", self::parent_context( $parent ) ) as $block ) {
 					$blocks[] = $block;
 				}
 			}
@@ -204,6 +206,7 @@ class LayoutTree {
 		return array(
 			'blocks'   => $blocks,
 			'content'  => D5::post_content( $blocks ),
+			'fragment' => D5::serialize( $blocks ),
 			'envelope' => D5::layout_export(
 				$blocks,
 				array(
@@ -214,6 +217,33 @@ class LayoutTree {
 			),
 			'images'   => D5::find_image_urls( $blocks ),
 		);
+	}
+
+	/**
+	 * Check that a block may go in a parent, with the same rules as in a tree.
+	 *
+	 * @param string      $name   Block name.
+	 * @param string|null $parent Parent block name; null = the page.
+	 * @return void
+	 * @throws LayoutError When it may not.
+	 */
+	public static function assert_placement( string $name, ?string $parent ): void {
+		self::check_placement( $name, self::short_name( $name ), '', self::parent_context( $parent ) );
+	}
+
+	/**
+	 * @param string|null $parent Parent block name.
+	 * @return array|null Parent as node() takes it.
+	 */
+	private static function parent_context( ?string $parent ): ?array {
+		return null === $parent ? null : array(
+			'name'  => $parent,
+			'label' => self::short_name( $parent ),
+		);
+	}
+
+	private static function short_name( string $name ): string {
+		return 0 === strpos( $name, 'divi/' ) ? substr( $name, 5 ) : $name;
 	}
 
 	/**

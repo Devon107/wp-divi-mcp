@@ -87,7 +87,7 @@ Operations:
 
 Rules:
 
-- **All refs mean the content that was inspected**, not the result of earlier operations in the call. Two operations that touch the same block, or a block and one of its ancestors, are refused with `conflicting_operations`. Several inserts at the same point are allowed and keep their order.
+- **All refs mean the content that was inspected**, not the result of earlier operations in the call. Two operations that change the same block are refused with `conflicting_operations`, and so is any operation on or inside a block that another one moves, duplicates or removes. Updating a block and another inside it is allowed. Removing a block and inserting next to it replaces it. Several inserts at the same point are allowed and keep their order.
 - **Paths** in `set` and `unset` are the ones `mode=paths` shows, for example `content.innerContent.desktop.value`. A value replaces everything under its path. Numeric keys address existing list items. Paths through a scalar are refused. The value helpers (`$color_var` and the others) work in `set`.
 - **`layout`** is the same tree as today, but its `blocks` may hold sections, rows or modules, whichever fits the insertion point. `LayoutTree` already checks placement when it knows the parent, so it gets the parent as an argument.
 - **`custom_css`** in a fragment is refused, because it would replace the CSS of the whole page. `divi_set_page_css` does that.

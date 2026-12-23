@@ -21,14 +21,32 @@ final class LayoutEditor {
 
 	/** Allowed fields per operation, besides op. */
 	const FIELDS = array(
-		'update' => array( 'ref', 'set', 'unset' ),
+		'insert'    => array( 'position', 'ref', 'layout', 'markup' ),
+		'update'    => array( 'ref', 'set', 'unset' ),
+		'move'      => array( 'ref', 'position', 'to' ),
+		'duplicate' => array( 'ref', 'position', 'to' ),
+		'remove'    => array( 'ref' ),
 	);
+
+	const POSITIONS = array( 'before', 'after', 'first_child', 'last_child' );
+
+	/** Operations that take a whole block with everything in it. */
+	const WHOLE = array( 'move', 'duplicate', 'remove' );
 
 	/** @var BlockIndex */
 	private $index;
 
 	/** @var array[] Replacements: start, end, text, and the landing marks inside text. */
 	private $splices = array();
+
+	/** @var array[] Operations of this call. */
+	private $operations = array();
+
+	/** @var array<string, array> Pieces to put into self-closing containers, by ref: first and last. */
+	private $filled = array();
+
+	/** @var int Next landing mark. */
+	private $next_mark = 0;
 
 	/** @var array[] Per touched block: op, and either 'at' (offset in the old content) or 'mark'. */
 	private $touched = array();
@@ -42,6 +60,21 @@ final class LayoutEditor {
 	 */
 	public function __construct( string $content ) {
 		$this->index = BlockIndex::parse( $content );
+		if ( ! $this->index->nodes() ) {
+			throw new EditError( 'This page has no Divi 5 blocks to edit. Use divi_apply_layout to give it a design.', 'unsupported_content' );
+		}
+	}
+
+	/**
+	 * Name of the block that will hold what an operation inserts or places.
+	 *
+	 * @param array $operation Operation with position and to, or ref for an insert.
+	 * @return string|null Null for the page itself.
+	 * @throws EditError invalid_argument, invalid_ref.
+	 */
+	public function parent_for( array $operation ): ?string {
+		$parent = $this->target( $operation )['parent'];
+		return null === $parent ? null : $parent['name'];
 	}
 
 	/**
@@ -54,12 +87,15 @@ final class LayoutEditor {
 		$this->splices  = array();
 		$this->touched  = array();
 		$this->warnings = array();
+		$this->filled   = array();
 		$count          = count( $operations );
 		if ( $count < 1 || $count > self::MAX_OPERATIONS ) {
 			throw new EditError( 'operations must hold 1 to ' . self::MAX_OPERATIONS . ' operations; got ' . $count . '.', 'invalid_argument' );
 		}
 		$operations = array_values( $operations );
 		$this->each( $operations, 'check_shape' );
+		$this->operations = $operations;
+		$this->each( $operations, 'check_conflicts' );
 		$this->each( $operations, 'run' );
 		return $this->finish();
 	}
@@ -115,7 +151,370 @@ final class LayoutEditor {
 	 */
 	private function run( array $op, int $i ): void {
 		$node = $this->index->node( $op['ref'] );
-		$this->update( $op, $node, $i );
+		switch ( $op['op'] ) {
+			case 'insert':
+				$this->insert( $op );
+				break;
+			case 'move':
+			case 'duplicate':
+				$this->place( $op, $node, $i );
+				break;
+			case 'remove':
+				$this->check_whole( $node );
+				$this->splice( $node['start'], $node['end'], '' );
+				$this->warn_lost_targets( $node, $i );
+				break;
+			default:
+				$this->update( $op, $node, $i );
+		}
+	}
+
+	/**
+	 * Refuse an operation that clashes with an earlier one. Refs mean the original content, so
+	 * the result of changing a block that another operation moves, copies or removes would be
+	 * ambiguous.
+	 *
+	 * @param array $op Operation.
+	 * @param int   $i  Index.
+	 * @return void
+	 * @throws EditError conflicting_operations, invalid_ref, invalid_argument.
+	 */
+	private function check_conflicts( array $op, int $i ): void {
+		$mine = $this->claims( $op );
+		foreach ( array_slice( $this->operations, 0, $i ) as $j => $other ) {
+			$theirs = $this->claims( $other );
+			$clash  = null;
+			if ( null !== $mine['edits'] && $mine['edits'] === $theirs['edits'] ) {
+				$clash = $mine['edits'];
+			}
+			foreach ( array( array( $mine, $theirs ), array( $theirs, $mine ) ) as $pair ) {
+				if ( null === $pair[0]['whole'] ) {
+					continue;
+				}
+				foreach ( array( 'edits', 'inside' ) as $key ) {
+					if ( null !== $pair[1][ $key ] && self::within( $pair[1][ $key ], $pair[0]['whole'] ) ) {
+						$clash = $pair[1][ $key ];
+					}
+				}
+			}
+			if ( null !== $clash ) {
+				throw new EditError( "it clashes with operations[{$j}]: both concern block {$clash} or something inside it. Do them in separate calls.", 'conflicting_operations', array( 'ref' => $clash ) );
+			}
+		}
+	}
+
+	/**
+	 * What an operation works on.
+	 *
+	 * @param array $op Operation.
+	 * @return array{edits: string|null, whole: string|null, inside: string|null} edits: the block
+	 *         it is about; whole: that block when everything in it is taken; inside: the block
+	 *         something is put into.
+	 * @throws EditError invalid_ref, invalid_argument.
+	 */
+	private function claims( array $op ): array {
+		$target = 'insert' === $op['op'] || isset( $op['position'] ) || isset( $op['to'] ) ? $this->target( $op ) : null;
+		return array(
+			'edits'  => 'insert' === $op['op'] ? null : $this->index->node( $op['ref'] )['ref'],
+			'whole'  => in_array( $op['op'], self::WHOLE, true ) ? $op['ref'] : null,
+			'inside' => $target && $target['parent'] ? $target['parent']['ref'] : null,
+		);
+	}
+
+	private static function within( string $ref, string $ancestor ): bool {
+		return 0 === strpos( $ref . '.', $ancestor . '.' );
+	}
+
+	/**
+	 * Where an operation puts something.
+	 *
+	 * @param array $op Operation.
+	 * @return array{position: string, anchor: array, parent: array|null}
+	 * @throws EditError invalid_argument, invalid_ref.
+	 */
+	private function target( array $op ): array {
+		$position = $op['position'] ?? null;
+		if ( ! in_array( $position, self::POSITIONS, true ) ) {
+			throw self::argument( 'position must be one of ' . implode( ', ', self::POSITIONS ) );
+		}
+		$key = 'insert' === ( $op['op'] ?? 'insert' ) ? 'ref' : 'to';
+		if ( ! isset( $op[ $key ] ) || ! is_string( $op[ $key ] ) ) {
+			throw self::argument( $key . ' must be the ref of the block to place it next to or into' );
+		}
+		$anchor = $this->index->node( $op[ $key ] );
+		$parent = $anchor;
+		if ( 'before' === $position || 'after' === $position ) {
+			$parent = '' === $anchor['parent'] ? null : $this->index->node( $anchor['parent'] );
+		}
+		return array(
+			'position' => $position,
+			'anchor'   => $anchor,
+			'parent'   => $parent,
+		);
+	}
+
+	/**
+	 * Insert new markup.
+	 *
+	 * @param array $op Operation, with markup.
+	 * @return void
+	 * @throws EditError Any.
+	 */
+	private function insert( array $op ): void {
+		$target = $this->target( $op );
+		if ( ! isset( $op['markup'] ) || ! is_string( $op['markup'] ) ) {
+			throw self::argument( 'insert needs layout (a layout tree with the new blocks) or markup (block markup)' );
+		}
+		$markup = self::unwrap( trim( $op['markup'] ) );
+		try {
+			$new = BlockIndex::parse( $markup );
+		} catch ( EditError $e ) {
+			throw self::argument( 'the markup to insert is damaged (unbalanced blocks, invalid attributes or invalid UTF-8)' );
+		}
+		$starts = array();
+		foreach ( $new->children_of( '' ) as $ref ) {
+			$node = $new->node( $ref );
+			$this->check_place( $node, $target['parent'], false );
+			$starts[] = $node['start'];
+		}
+		if ( ! $starts ) {
+			throw self::argument( 'there is no Divi block in the markup to insert' );
+		}
+		$this->put( $target, $markup, $starts, $op['op'] );
+	}
+
+	/**
+	 * Move or copy a block.
+	 *
+	 * @param array $op   Operation.
+	 * @param array $node Block.
+	 * @param int   $i    Index.
+	 * @return void
+	 * @throws EditError Any.
+	 */
+	private function place( array $op, array $node, int $i ): void {
+		$copy = 'duplicate' === $op['op'];
+		if ( $copy && ! isset( $op['position'] ) && ! isset( $op['to'] ) ) {
+			$op['position'] = 'after';
+			$op['to']       = $node['ref'];
+		}
+		$target = $this->target( $op );
+		$this->check_whole( $node );
+		if ( ! $copy && self::within( $target['anchor']['ref'], $node['ref'] ) ) {
+			throw new EditError( 'block ' . $node['ref'] . ' cannot be moved next to or into itself.', 'invalid_position' );
+		}
+		$old_parent = '' === $node['parent'] ? null : $this->index->node( $node['parent'] );
+		$same       = $old_parent && $target['parent'] && $old_parent['name'] === $target['parent']['name'];
+		$this->check_place( $node, $target['parent'], $same );
+		$text = substr( $this->index->content(), $node['start'], $node['end'] - $node['start'] );
+		if ( $copy ) {
+			$ids = array_unique( array_column( $this->ids( $node ), 'html' ) );
+			if ( $ids ) {
+				$this->warnings[] = 'operations[' . $i . ']: the copy repeats the HTML id(s) "' . implode( '", "', $ids ) . '"; give the copy other ids (module.advanced.htmlAttributes.desktop.value.id)';
+			}
+		} else {
+			$this->splice( $node['start'], $node['end'], '' );
+		}
+		$this->put( $target, $text, array( 0 ), $op['op'] );
+	}
+
+	/**
+	 * Put text at a target and note where its blocks land.
+	 *
+	 * @param array  $target From target().
+	 * @param string $text   Markup.
+	 * @param int[]  $starts Offsets in $text of its top-level blocks.
+	 * @param string $op     Operation name.
+	 * @return void
+	 */
+	private function put( array $target, string $text, array $starts, string $op ): void {
+		$marks = array();
+		foreach ( $starts as $start ) {
+			$marks[ $this->next_mark ] = $start;
+			$this->touched[]           = array(
+				'op'   => $op,
+				'mark' => $this->next_mark++,
+			);
+		}
+		$anchor = $target['anchor'];
+		switch ( $target['position'] ) {
+			case 'before':
+				$this->splice( $anchor['start'], $anchor['start'], $text, $marks );
+				return;
+			case 'after':
+				$this->splice( $anchor['end'], $anchor['end'], $text, $marks );
+				return;
+		}
+		if ( $anchor['void'] ) {
+			$this->filled[ $anchor['ref'] ][ $target['position'] ][] = array( $text, $marks );
+			return;
+		}
+		$at = 'first_child' === $target['position'] ? $anchor['open_end'] : $anchor['close_start'];
+		$this->splice( $at, $at, $text, $marks );
+	}
+
+	/**
+	 * Open the self-closing containers that got children: `/-->` becomes `-->...<!-- /wp:name -->`.
+	 *
+	 * @return void
+	 */
+	private function fill_containers(): void {
+		foreach ( $this->filled as $ref => $pieces ) {
+			$node  = $this->index->node( (string) $ref );
+			$text  = '-->';
+			$marks = array();
+			foreach ( array_merge( $pieces['first_child'] ?? array(), $pieces['last_child'] ?? array() ) as $piece ) {
+				foreach ( $piece[1] as $mark => $offset ) {
+					$marks[ $mark ] = strlen( $text ) + $offset;
+				}
+				$text .= $piece[0];
+			}
+			$this->splice( $node['end'] - strlen( '/-->' ), $node['end'], $text . '<!-- /wp:' . $node['name'] . ' -->', $marks );
+		}
+	}
+
+	/**
+	 * A block that is moved, copied or removed whole: not a column, not part of a component.
+	 *
+	 * @param array $node Block.
+	 * @return void
+	 * @throws EditError invalid_position, component_instance.
+	 */
+	private function check_whole( array $node ): void {
+		if ( '' !== $node['parent'] ) {
+			$this->refuse_component( $this->index->node( $node['parent'] ) );
+		}
+		self::refuse_column( self::placed_name( $node ) );
+	}
+
+	/**
+	 * May this block go in this parent?
+	 *
+	 * @param array      $node        Block.
+	 * @param array|null $parent      Parent; null = the page.
+	 * @param bool       $same_parent It already lives in a parent of this kind.
+	 * @return void
+	 * @throws EditError invalid_position, component_instance.
+	 */
+	private function check_place( array $node, ?array $parent, bool $same_parent ): void {
+		if ( $parent ) {
+			$this->refuse_component( $parent );
+		}
+		$name = self::placed_name( $node );
+		self::refuse_column( $name );
+		if ( $parent && in_array( $parent['name'], array( 'divi/row', 'divi/row-inner' ), true ) ) {
+			throw self::column_error();
+		}
+		if ( $same_parent ) {
+			return;
+		}
+		if ( $parent && 'divi/section' === $parent['name'] && 'divi/row' !== $name && 'divi/section' !== $name && 0 !== strpos( $name, 'divi/fullwidth-' ) ) {
+			throw new EditError( substr( $name, 5 ) . ' cannot go directly in a section; put it in a column, or insert a row with a column that holds it.', 'invalid_position' );
+		}
+		try {
+			LayoutTree::assert_placement( $name, $parent && BlockIndex::WRAPPER !== $parent['name'] ? $parent['name'] : null );
+		} catch ( LayoutError $e ) {
+			throw new EditError( $e->getMessage() . '.', 'invalid_position' );
+		}
+	}
+
+	private static function refuse_column( string $name ): void {
+		if ( 'divi/column' === $name || 'divi/column-inner' === $name ) {
+			throw self::column_error();
+		}
+	}
+
+	private static function column_error(): EditError {
+		return new EditError( 'columns cannot be inserted, moved, duplicated or removed, because the column structure of the row would have to change with them. Insert a new row with the columns you need, and remove the old one.', 'invalid_position' );
+	}
+
+	/**
+	 * Name that decides where a block may go: a component instance stands for its own block.
+	 *
+	 * @param array $node Block.
+	 * @return string
+	 */
+	private static function placed_name( array $node ): string {
+		$name = $node['attrs']->blockName ?? null;
+		return 'divi/global-layout' === $node['name'] && is_string( $name ) ? $name : $node['name'];
+	}
+
+	/**
+	 * Remove the divi/placeholder wrapper of markup to insert.
+	 *
+	 * @param string $markup Markup.
+	 * @return string
+	 */
+	private static function unwrap( string $markup ): string {
+		if ( preg_match( '/\A<!--\s+wp:divi\/placeholder\s+-->(.*)<!--\s+\/wp:divi\/placeholder\s+-->\z/s', $markup, $m ) ) {
+			return trim( $m[1] );
+		}
+		return $markup;
+	}
+
+	/**
+	 * Ids by which other blocks can refer to a block or to something inside it.
+	 *
+	 * @param array $node Block.
+	 * @return array[] Each {ref, html} or {ref, interaction}.
+	 */
+	private function ids( array $node ): array {
+		$out = array();
+		foreach ( $this->index->nodes() as $n ) {
+			if ( ! self::within( $n['ref'], $node['ref'] ) ) {
+				continue;
+			}
+			foreach ( array(
+				'html'        => 'module.advanced.htmlAttributes.desktop.value.id',
+				'interaction' => 'module.decoration.interactionTarget',
+			) as $kind => $path ) {
+				$id = AttrPath::get( $n['attrs'], $path );
+				if ( is_string( $id ) && '' !== $id ) {
+					$out[] = array(
+						'ref' => $n['ref'],
+						$kind => $id,
+					);
+				}
+			}
+		}
+		return $out;
+	}
+
+	/**
+	 * Warn when blocks that stay refer to a block that goes.
+	 *
+	 * @param array $node Removed block.
+	 * @param int   $i    Index.
+	 * @return void
+	 */
+	private function warn_lost_targets( array $node, int $i ): void {
+		$ids = $this->ids( $node );
+		if ( ! $ids ) {
+			return;
+		}
+		foreach ( $this->index->nodes() as $n ) {
+			if ( null === $n['raw'] || $this->is_removed( $n['ref'] ) ) {
+				continue;
+			}
+			$json = D5::encode_attrs( $n['attrs'] );
+			foreach ( $ids as $id ) {
+				$found = isset( $id['html'] )
+					? false !== strpos( $json, '#' . $id['html'] . '"' )
+					: false !== strpos( str_replace( '"interactionTarget":"' . $id['interaction'] . '"', '', $json ), $id['interaction'] );
+				if ( $found ) {
+					$this->warnings[] = 'operations[' . $i . ']: block ' . $n['ref'] . ' (' . $n['name'] . ', ref before this edit) still points to the removed block ' . $id['ref'] . ( isset( $id['html'] ) ? ' (#' . $id['html'] . ')' : ' (interaction)' );
+				}
+			}
+		}
+	}
+
+	private function is_removed( string $ref ): bool {
+		foreach ( $this->operations as $op ) {
+			if ( 'remove' === $op['op'] && self::within( $ref, $op['ref'] ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**
@@ -227,9 +626,10 @@ final class LayoutEditor {
 	 * Apply the replacements and find where each touched block landed.
 	 *
 	 * @return array Result of apply().
-	 * @throws EditError unsupported_content.
+	 * @throws EditError invalid_position, unsupported_content.
 	 */
 	private function finish(): array {
+		$this->fill_containers();
 		usort(
 			$this->splices,
 			static function ( $a, $b ) {
@@ -255,6 +655,9 @@ final class LayoutEditor {
 
 		$refs  = array();
 		$index = BlockIndex::parse( $new );
+		if ( ! $index->nodes() ) {
+			throw new EditError( 'This would leave the page without any section. Insert the new section in the same call, or use divi_apply_layout to replace the design.', 'invalid_position' );
+		}
 		foreach ( $index->nodes() as $node ) {
 			$refs[ $node['start'] ] = $node;
 		}

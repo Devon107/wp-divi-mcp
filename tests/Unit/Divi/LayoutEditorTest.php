@@ -117,4 +117,253 @@ class LayoutEditorTest extends TestCase {
 		}
 		$this->assertStringContainsString( '{"a":1}', self::edit( $page, array( 'op' => 'update', 'ref' => '2', 'set' => array( 'a' => 1 ) ) )['content'] );
 	}
+
+	// ----- insert, move, duplicate, remove ------------------------------------
+
+	/**
+	 * Section 1: row with columns [a, b] and [void]; section 2: row, column [c]. A core block, text and
+	 * newlines sit between blocks.
+	 */
+	const PAGE = "<!-- wp:divi/placeholder -->\n"
+		. '<!-- wp:divi/section {"s":1} --><!-- wp:divi/row -->'
+		. '<!-- wp:divi/column -->{A}{B}<!-- /wp:divi/column --><!-- wp:divi/column /-->'
+		. "<!-- /wp:divi/row --><!-- /wp:divi/section -->\n<!-- wp:paragraph --><p>core</p><!-- /wp:paragraph --> stray \n"
+		. '<!-- wp:divi/section {"s":2} --><!-- wp:divi/row --><!-- wp:divi/column -->{C}<!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->'
+		. "\n<!-- /wp:divi/placeholder -->";
+
+	const NEW_SECTION = '<!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column /--><!-- /wp:divi/row --><!-- /wp:divi/section -->';
+
+	private static function text( string $id ): string {
+		return '<!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"' . $id . '"}}}} /-->';
+	}
+
+	private static function page( string $a = '', string $b = '', string $c = '' ): string {
+		return strtr(
+			self::PAGE,
+			array(
+				'{A}' => '' === $a ? self::text( 'a' ) : $a,
+				'{B}' => '' === $b ? self::text( 'b' ) : $b,
+				'{C}' => '' === $c ? self::text( 'c' ) : $c,
+			)
+		);
+	}
+
+	private static function insert( string $position, string $ref, string $markup ): array {
+		return array( 'op' => 'insert', 'position' => $position, 'ref' => $ref, 'markup' => $markup );
+	}
+
+	/** Texts by ref, e.g. "1.1.1.1=a 1.1.1.2=b". */
+	private static function map( string $content ): string {
+		$out = array();
+		foreach ( BlockIndex::parse( $content )->nodes() as $node ) {
+			if ( 'divi/text' === $node['name'] ) {
+				$out[] = $node['ref'] . '=' . AttrPath::get( $node['attrs'], self::TEXT_PATH );
+			}
+		}
+		return implode( ' ', $out );
+	}
+
+	public function test_insert_section_between_two_leaves_the_rest_identical() {
+		$page = InspectorTest::PAGE;
+		$at   = BlockIndex::parse( $page )->node( '1' )['end'];
+		$out  = self::edit( $page, self::insert( 'after', '1', self::NEW_SECTION ) );
+		$this->assertSame( substr( $page, 0, $at ) . self::NEW_SECTION . substr( $page, $at ), $out['content'] );
+		$this->assertSame( array( array( 'op' => 'insert', 'ref' => '2', 'name' => 'divi/section' ) ), $out['touched'] );
+	}
+
+	/** @dataProvider positions */
+	public function test_insert_module_positions( string $position, string $ref, string $map, string $new_ref ) {
+		$out = self::edit( self::page(), self::insert( $position, $ref, self::text( 'x' ) ) );
+		$this->assertSame( $map, self::map( $out['content'] ) );
+		$this->assertSame( $new_ref, $out['touched'][0]['ref'] );
+		$this->assertStringContainsString( "<p>core</p><!-- /wp:paragraph --> stray \n", $out['content'] );
+	}
+
+	public static function positions(): array {
+		return array(
+			'before'                 => array( 'before', '1.1.1.2', '1.1.1.1=a 1.1.1.2=x 1.1.1.3=b 2.1.1.1=c', '1.1.1.2' ),
+			'after'                  => array( 'after', '1.1.1.2', '1.1.1.1=a 1.1.1.2=b 1.1.1.3=x 2.1.1.1=c', '1.1.1.3' ),
+			'first_child'            => array( 'first_child', '1.1.1', '1.1.1.1=x 1.1.1.2=a 1.1.1.3=b 2.1.1.1=c', '1.1.1.1' ),
+			'last_child'             => array( 'last_child', '1.1.1', '1.1.1.1=a 1.1.1.2=b 1.1.1.3=x 2.1.1.1=c', '1.1.1.3' ),
+			'first_child of a void'  => array( 'first_child', '1.1.2', '1.1.1.1=a 1.1.1.2=b 1.1.2.1=x 2.1.1.1=c', '1.1.2.1' ),
+			'last_child of a void'   => array( 'last_child', '1.1.2', '1.1.1.1=a 1.1.1.2=b 1.1.2.1=x 2.1.1.1=c', '1.1.2.1' ),
+		);
+	}
+
+	public function test_inserts_into_a_void_container_that_is_also_updated() {
+		$out = self::edit(
+			self::page(),
+			self::insert( 'last_child', '1.1.2', self::text( 'x' ) ),
+			self::insert( 'first_child', '1.1.2', self::text( 'y' ) ),
+			array( 'op' => 'update', 'ref' => '1.1.2', 'set' => array( 'k' => 'v' ) ),
+			self::insert( 'last_child', '1.1.2', self::text( 'z' ) )
+		);
+		$this->assertSame( '1.1.1.1=a 1.1.1.2=b 1.1.2.1=y 1.1.2.2=x 1.1.2.3=z 2.1.1.1=c', self::map( $out['content'] ) );
+		$this->assertStringContainsString( '<!-- wp:divi/column {"k":"v"} -->', $out['content'] );
+		$this->assertSame( array( '1.1.2.2', '1.1.2.1', '1.1.2', '1.1.2.3' ), array_column( $out['touched'], 'ref' ) );
+	}
+
+	public function test_inserts_at_the_same_point_keep_call_order() {
+		$out = self::edit( self::page(), self::insert( 'after', '1.1.1.1', self::text( 'x' ) . self::text( 'y' ) ), self::insert( 'after', '1.1.1.1', self::text( 'z' ) ) );
+		$this->assertSame( '1.1.1.1=a 1.1.1.2=x 1.1.1.3=y 1.1.1.4=z 1.1.1.5=b 2.1.1.1=c', self::map( $out['content'] ) );
+		$this->assertSame( array( '1.1.1.2', '1.1.1.3', '1.1.1.4' ), array_column( $out['touched'], 'ref' ) );
+	}
+
+	public function test_insert_accepts_a_placeholder_wrapper_and_refuses_nothing_to_insert() {
+		$out = self::edit( self::page(), self::insert( 'after', '2', '<!-- wp:divi/placeholder -->' . self::NEW_SECTION . '<!-- /wp:divi/placeholder -->' ) );
+		$this->assertSame( '3', $out['touched'][0]['ref'] );
+		$this->assertSame( 2, substr_count( $out['content'], 'wp:divi/placeholder' ) );
+		foreach ( array( '', ' ', '<p>x</p>', '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->' ) as $markup ) {
+			$this->refuses( 'invalid_argument', self::page(), self::insert( 'after', '1', $markup ) );
+		}
+		$this->refuses( 'invalid_argument', self::page(), self::insert( 'after', '1', '<!-- wp:divi/section -->' ) );
+		$this->refuses( 'invalid_argument', self::page(), self::insert( 'beside', '1', self::NEW_SECTION ) );
+	}
+
+	public function test_move() {
+		$out = self::edit( self::page(), array( 'op' => 'move', 'ref' => '1.1.1.1', 'position' => 'last_child', 'to' => '2.1.1' ) );
+		$this->assertSame( '1.1.1.1=b 2.1.1.1=c 2.1.1.2=a', self::map( $out['content'] ) );
+		$this->assertSame( array( array( 'op' => 'move', 'ref' => '2.1.1.2', 'name' => 'divi/text' ) ), $out['touched'] );
+
+		$page    = self::page();
+		$section = BlockIndex::parse( $page )->node( '2' );
+		$bytes   = substr( $page, $section['start'], $section['end'] - $section['start'] );
+		$out     = self::edit( $page, array( 'op' => 'move', 'ref' => '2', 'position' => 'before', 'to' => '1' ) );
+		$this->assertSame( '1.1.1.1=c 2.1.1.1=a 2.1.1.2=b', self::map( $out['content'] ) );
+		$this->assertSame( 1, substr_count( $out['content'], $bytes ) );
+		$this->assertSame( strlen( $page ), strlen( $out['content'] ) );
+	}
+
+	public function test_move_next_to_or_into_itself_is_refused() {
+		foreach ( array( array( '1.1.1.1', 'after', '1.1.1.1' ), array( '1', 'last_child', '1' ), array( '1', 'after', '1.1' ) ) as $m ) {
+			$this->refuses( 'invalid_position', self::page(), array( 'op' => 'move', 'ref' => $m[0], 'position' => $m[1], 'to' => $m[2] ) );
+		}
+	}
+
+	public function test_duplicate() {
+		$out = self::edit( self::page(), array( 'op' => 'duplicate', 'ref' => '1.1.1.1' ) );
+		$this->assertSame( '1.1.1.1=a 1.1.1.2=a 1.1.1.3=b 2.1.1.1=c', self::map( $out['content'] ) );
+		$this->assertSame( '1.1.1.2', $out['touched'][0]['ref'] );
+		$out = self::edit( self::page(), array( 'op' => 'duplicate', 'ref' => '1', 'position' => 'after', 'to' => '2' ) );
+		$this->assertSame( '1.1.1.1=a 1.1.1.2=b 2.1.1.1=c 3.1.1.1=a 3.1.1.2=b', self::map( $out['content'] ) );
+		$this->refuses( 'invalid_argument', self::page(), array( 'op' => 'duplicate', 'ref' => '1', 'to' => '2' ) );
+	}
+
+	public function test_remove() {
+		$page = self::page();
+		$out  = self::edit( $page, array( 'op' => 'remove', 'ref' => '1.1.1.1' ) );
+		$this->assertSame( str_replace( self::text( 'a' ), '', $page ), $out['content'] );
+		$this->assertSame( array(), $out['touched'] );
+		$this->refuses( 'invalid_position', '<!-- wp:divi/placeholder -->' . self::NEW_SECTION . '<!-- /wp:divi/placeholder -->', array( 'op' => 'remove', 'ref' => '1' ) );
+		$this->refuses( 'invalid_position', $page, array( 'op' => 'remove', 'ref' => '1' ), array( 'op' => 'remove', 'ref' => '2' ) );
+	}
+
+	public function test_replace_is_remove_plus_insert_next_to_it() {
+		$out = self::edit( self::page(), array( 'op' => 'remove', 'ref' => '1.1.1.1' ), self::insert( 'after', '1.1.1.1', self::text( 'x' ) ) );
+		$this->assertSame( '1.1.1.1=x 1.1.1.2=b 2.1.1.1=c', self::map( $out['content'] ) );
+	}
+
+	public function test_all_refs_mean_the_inspected_content() {
+		$out = self::edit(
+			self::page(),
+			self::insert( 'before', '1', self::NEW_SECTION ),
+			array( 'op' => 'update', 'ref' => '1.1.1.2', 'set' => array( self::TEXT_PATH => 'B' ) ),
+			array( 'op' => 'remove', 'ref' => '2' )
+		);
+		$this->assertSame( '2.1.1.1=a 2.1.1.2=B', self::map( $out['content'] ) );
+		$this->assertSame( array( '1', '2.1.1.2' ), array_column( $out['touched'], 'ref' ) );
+	}
+
+	public function test_conflicts() {
+		$update = array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( 'a' => 1 ) );
+		$remove = array( 'op' => 'remove', 'ref' => '1' );
+		$move   = array( 'op' => 'move', 'ref' => '1.1', 'position' => 'last_child', 'to' => '2' );
+		foreach ( array(
+			array( $update, $update ),
+			array( $update, $remove ),
+			array( $remove, $update ),
+			array( $move, $update ),
+			array( $remove, self::insert( 'last_child', '1.1.1', self::text( 'x' ) ) ),
+			array( $remove, self::insert( 'last_child', '1', '<!-- wp:divi/row /-->' ) ),
+			array( $remove, array( 'op' => 'move', 'ref' => '2.1.1.1', 'position' => 'after', 'to' => '1.1.1.1' ) ),
+		) as $operations ) {
+			$e = $this->refuses( 'conflicting_operations', self::page(), ...$operations );
+			$this->assertSame( 1, $e->data()['operation'] );
+		}
+		// A container and a block inside it can both be updated.
+		$this->assertCount( 2, self::edit( self::page(), $update, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1 ) ) )['touched'] );
+	}
+
+	/** @dataProvider bad_places */
+	public function test_placement( array $operation, string $needle ) {
+		$e = $this->refuses( 'invalid_position', self::page(), $operation );
+		$this->assertStringContainsString( $needle, $e->getMessage() );
+	}
+
+	public static function bad_places(): array {
+		$row    = '<!-- wp:divi/row /-->';
+		$column = '<!-- wp:divi/column /-->';
+		return array(
+			'row in a column'      => array( self::insert( 'last_child', '1.1.1', $row ), 'inside a section' ),
+			'module in a row'      => array( self::insert( 'last_child', '1.1', self::text( 'x' ) ), 'new row' ),
+			'module between cols'  => array( self::insert( 'after', '1.1.1', self::text( 'x' ) ), 'new row' ),
+			'section in a section' => array( self::insert( 'last_child', '1', self::NEW_SECTION ), 'top level' ),
+			'module at the top'    => array( self::insert( 'after', '1', self::text( 'x' ) ), 'sections' ),
+			'module in a section'  => array( self::insert( 'last_child', '1', self::text( 'x' ) ), 'column' ),
+			'column insert'        => array( self::insert( 'after', '1.1.1', $column ), 'new row' ),
+			'column move'          => array( array( 'op' => 'move', 'ref' => '1.1.1', 'position' => 'last_child', 'to' => '2.1' ), 'new row' ),
+			'column duplicate'     => array( array( 'op' => 'duplicate', 'ref' => '1.1.1' ), 'new row' ),
+			'column remove'        => array( array( 'op' => 'remove', 'ref' => '1.1.1' ), 'new row' ),
+			'module moved to top'  => array( array( 'op' => 'move', 'ref' => '1.1.1.1', 'position' => 'before', 'to' => '1' ), 'sections' ),
+		);
+	}
+
+	public function test_fullwidth_module_goes_in_a_section() {
+		$page = '<!-- wp:divi/section --><!-- wp:divi/fullwidth-header /--><!-- /wp:divi/section -->';
+		$out  = self::edit( $page, array( 'op' => 'duplicate', 'ref' => '1.1' ), self::insert( 'last_child', '1', '<!-- wp:divi/fullwidth-image /-->' ) );
+		$this->assertCount( 4, BlockIndex::parse( $out['content'] )->nodes() );
+	}
+
+	public function test_a_nested_row_can_be_duplicated_where_it_is() {
+		$page = self::page( '<!-- wp:divi/group --><!-- wp:divi/row /--><!-- /wp:divi/group -->' );
+		$out  = self::edit( $page, array( 'op' => 'duplicate', 'ref' => '1.1.1.1.1' ) );
+		$this->assertSame( '1.1.1.1.2', $out['touched'][0]['ref'] );
+	}
+
+	public function test_component_instances_move_as_a_whole() {
+		$component = '<!-- wp:divi/global-layout {"globalModule":"99","blockName":"divi/section"} --><!-- wp:divi/section {"globalParent":"99"} --><!-- wp:divi/row /--><!-- /wp:divi/section --><!-- /wp:divi/global-layout -->';
+		$page      = $component . self::NEW_SECTION;
+		$this->assertSame( self::NEW_SECTION . $component, self::edit( $page, array( 'op' => 'move', 'ref' => '1', 'position' => 'after', 'to' => '2' ) )['content'] );
+		$this->assertSame( $component . $component . self::NEW_SECTION, self::edit( $page, array( 'op' => 'duplicate', 'ref' => '1' ) )['content'] );
+		$this->assertSame( self::NEW_SECTION, self::edit( $page, array( 'op' => 'remove', 'ref' => '1' ) )['content'] );
+		$this->refuses( 'component_instance', $page, self::insert( 'last_child', '1', self::NEW_SECTION ) );
+		$this->refuses( 'component_instance', $page, self::insert( 'after', '1.1', self::NEW_SECTION ) );
+		$this->refuses( 'component_instance', $page, array( 'op' => 'remove', 'ref' => '1.1' ) );
+		$this->refuses( 'invalid_position', $page, array( 'op' => 'move', 'ref' => '1', 'position' => 'last_child', 'to' => '2.1.1' ) );
+	}
+
+	public function test_warns_about_repeated_ids_and_lost_targets() {
+		$target = '<!-- wp:divi/text {"module":{"advanced":{"htmlAttributes":{"desktop":{"value":{"id":"faq"}}}},"decoration":{"interactionTarget":"abc123"}}} /-->';
+		$link   = '<!-- wp:divi/link {"content":{"innerContent":{"desktop":{"value":{"linkUrl":"#faq"}}}}} /-->';
+		$button = '<!-- wp:divi/button {"module":{"decoration":{"interactions":{"desktop":{"value":{"interactions":[{"target":{"targetClass":"et-interaction-target-abc123"}}]}}}}}} /-->';
+		$page   = self::page( $target, $link, $button );
+
+		$dup = self::edit( $page, array( 'op' => 'duplicate', 'ref' => '1.1.1.1' ) );
+		$this->assertCount( 1, $dup['warnings'] );
+		$this->assertStringContainsString( '"faq"', $dup['warnings'][0] );
+
+		$gone = self::edit( $page, array( 'op' => 'remove', 'ref' => '1.1.1.1' ) )['warnings'];
+		$this->assertCount( 2, $gone );
+		$this->assertStringContainsString( '1.1.1.1 ', implode( ' ', $gone ) . ' ' );
+		$this->assertStringContainsString( '2.1.1.1', implode( ' ', $gone ) );
+		$this->assertSame( array(), self::edit( $page, array( 'op' => 'remove', 'ref' => '1.1.1.2' ) )['warnings'] );
+		$this->assertSame( array(), self::edit( $page, array( 'op' => 'move', 'ref' => '1.1.1.1', 'position' => 'last_child', 'to' => '2.1.1' ) )['warnings'] );
+	}
+
+	public function test_parent_for() {
+		$editor = new LayoutEditor( self::page() );
+		$this->assertNull( $editor->parent_for( array( 'position' => 'after', 'ref' => '1' ) ) );
+		$this->assertSame( 'divi/section', $editor->parent_for( array( 'position' => 'last_child', 'ref' => '1' ) ) );
+		$this->assertSame( 'divi/column', $editor->parent_for( array( 'position' => 'before', 'ref' => '1.1.1.1' ) ) );
+	}
 }
