@@ -363,4 +363,56 @@ class PresetToolsTest extends WP_UnitTestCase {
 		$args  = array( 'post_id' => $page, 'base_hash' => hash( 'sha256', self::raw( $page ) ), 'operations' => array( array( 'op' => 'set_preset', 'ref' => '1.1.1.1', 'preset' => $other ) ) );
 		$this->assertStringContainsString( 'divi/text', $this->refuses( 'unknown_preset', 'divi_edit_layout', $args ) );
 	}
+
+	// ----- missing presets -------------------------------------------------
+
+	private static function preset_warnings( array $warnings ): array {
+		return array_values( preg_grep( '/preset/', $warnings ) );
+	}
+
+	public function test_warns_about_missing_presets() {
+		$id     = $this->create();
+		$other  = $this->create( 'Pill', array( 'module.decoration.spacing.desktop.value.margin.top' => '1px' ), 'divi/button' );
+		$group  = array( 'groupPreset' => array( 'designFont' => array( 'groupName' => 'divi/font', 'presetId' => array( 'gone-group' ) ) ) );
+		$markup = self::raw(
+			self::page(
+				self::html( 'a', array( 'modulePreset' => array( $id ) ) ) . self::html( 'b', array( 'modulePreset' => array( 'default' ) ) ) . self::html( 'c', array( 'modulePreset' => array( '_initial' ) ) )
+				. "\n" . self::html( 'd', array( 'modulePreset' => 'gone-string' ) ) . self::html( 'e', $group ) . self::html( 'f', array( 'modulePreset' => array( $other ) ) )
+			)
+		);
+		$expected = array(
+			'content line 2 divi/text: preset "gone-string" is not on this site',
+			'content line 2 divi/text: preset "gone-group" is not on this site',
+			'content line 2 divi/text: preset "' . $other . '" is for divi/button, so it does nothing here',
+		);
+		$this->assertSame( $expected, self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'markup' => $markup ) )['report']['warnings'] ) );
+		$new = $this->ok( 'divi_create_page', array( 'title' => 'P', 'markup' => $markup ) );
+		$this->assertSame( $expected, self::preset_warnings( $new['warnings'] ) );
+		$this->assertSame( $expected, self::preset_warnings( $this->ok( 'divi_apply_layout', array( 'post_id' => $new['post_id'], 'markup' => $markup, 'dry_run' => true ) )['warnings'] ) );
+
+		$tree = array( 'blocks' => array( array( 'section' => array( 'preset' => 'gone', 'children' => array( array( 'row' => array( 'children' => array( array( 'column' => array( 'children' => array( array( 'text' => array( 'html' => '<p>x</p>' ) ) ) ) ) ) ) ) ) ) ) ) );
+		$this->assertCount( 1, self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'layout' => $tree ) )['report']['warnings'] ) );
+	}
+
+	public function test_the_theme_builder_and_edits_warn_too() {
+		$page = self::page( self::html( 'a', array( 'modulePreset' => array( 'gone-old' ) ) ) );
+		$out  = $this->edit( $page, array( array( 'op' => 'insert', 'ref' => '1.1.1.1', 'position' => 'before', 'markup' => self::html( 'b', array( 'modulePreset' => array( 'gone-new' ) ) ) ) ), array( 'dry_run' => true ) );
+		$this->assertCount( 1, self::preset_warnings( $out['warnings'] ) );
+		$this->assertStringContainsString( 'gone-new', self::preset_warnings( $out['warnings'] )[0] );
+
+		$template = $this->ok( 'divi_create_theme_builder_template', array( 'title' => 'WPDM presets' ) );
+		$set      = $this->ok( 'divi_set_theme_builder_layout', array( 'template_id' => $template['template_id'], 'layout_type' => 'header', 'markup' => self::raw( $page ) ) );
+		$this->assertCount( 1, self::preset_warnings( $set['warnings'] ) );
+	}
+
+	public function test_presets_of_an_export_are_not_imported() {
+		$content = self::raw( self::page( self::html( 'a' ) ) );
+		$doc     = array( 'context' => 'et_builder', 'data' => array( '1' => $content ), 'presets' => array( 'module' => array( 'divi/text' => array( 'default' => '', 'items' => array( 'x' => array( 'id' => 'x' ) ) ) ), 'group' => array() ) );
+		$found   = self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'portability' => $doc ) )['report']['warnings'] );
+		$this->assertCount( 1, $found );
+		$this->assertStringContainsString( 'not imported', $found[0] );
+		foreach ( array( null, array(), array( 'module' => array(), 'group' => array() ) ) as $empty ) {
+			$this->assertSame( array(), self::preset_warnings( $this->ok( 'divi_validate_layout', array( 'portability' => array( 'presets' => $empty ) + $doc ) )['report']['warnings'] ) );
+		}
+	}
 }

@@ -185,6 +185,34 @@ final class Presets {
 	}
 
 	/**
+	 * Presets that some content names and the site does not have, or has for another module type.
+	 *
+	 * @param string $content Block markup.
+	 * @return string[] One warning per module and id. Empty without Divi.
+	 */
+	public static function missing_warnings( string $content ): array {
+		if ( null === self::lookup() ) {
+			return array();
+		}
+		$refs = self::references( $content );
+		$site = array();
+		foreach ( $refs ? self::all( self::read() ) : array() as $found ) {
+			$site[ $found['type'] ][ $found['id'] ][] = $found['owner'];
+		}
+		$out = array();
+		foreach ( $refs as $ref ) {
+			$owners = $site[ $ref['type'] ][ $ref['id'] ] ?? array();
+			$at     = 'content line ' . ( 1 + substr_count( $content, "\n", 0, $ref['start'] ) ) . ' ' . $ref['name'] . ': preset "' . $ref['id'] . '" ';
+			if ( ! $owners ) {
+				$out[] = $at . 'is not on this site';
+			} elseif ( 'module' === $ref['type'] && ! in_array( $ref['owner'], $owners, true ) ) {
+				$out[] = $at . 'is for ' . $owners[0] . ', so it does nothing here';
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Where a preset is named. A default preset also applies to modules that name none; those are
 	 * not counted.
 	 *

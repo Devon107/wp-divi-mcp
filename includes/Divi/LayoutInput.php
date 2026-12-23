@@ -110,8 +110,12 @@ final class LayoutInput {
 			$report   = Validator::validate_doc( $doc, null, false, $site );
 		}
 
-		foreach ( IconAlign::warnings( $content ) as $warning ) {
+		foreach ( array_merge( IconAlign::warnings( $content ), Presets::missing_warnings( $content ) ) as $warning ) {
 			$report->warn( $warning );
+		}
+		$presets = is_array( $envelope['presets'] ?? null ) ? $envelope['presets'] : array();
+		if ( ! empty( $presets['module'] ) || ! empty( $presets['group'] ) ) {
+			$report->warn( 'the presets in this export are not imported. Import the file with Divi (Portability) to bring them, or create them with divi_save_preset.' );
 		}
 
 		if ( $strict && ! $report->ok() ) {

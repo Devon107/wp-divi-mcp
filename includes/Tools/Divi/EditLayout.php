@@ -336,7 +336,8 @@ final class EditLayout extends Tool {
 			'existing_errors' => count( $new->errors ),
 			'warnings'        => array_merge(
 				self::added( $old->warnings, $new->warnings ),
-				self::added( IconAlign::warnings( $before ), IconAlign::warnings( $after ) )
+				self::added( IconAlign::warnings( $before ), IconAlign::warnings( $after ) ),
+				self::added( Presets::missing_warnings( $before ), Presets::missing_warnings( $after ) )
 			),
 		);
 	}
