@@ -152,7 +152,9 @@ in `set`:
 
 ### Example: a grid of news cards
 
-First insert a row with **one** card. `grid_row` places the copies in equal tracks:
+Insert a row with **one** card and give the card its `loop`. `grid_row` places the copies in equal
+tracks. `section`, `row`, `grid_row`, `column` and `group` take `loop` in any layout tree, with the
+fields of `set_loop`; `{}` shows the latest posts:
 
 ```json
 {
@@ -163,12 +165,15 @@ First insert a row with **one** card. `grid_row` places the copies in equal trac
       "op": "insert", "position": "last_child", "ref": "2",
       "layout": {"blocks": [
         {"grid_row": {"cols": 3, "tablet": 2, "phone": 1, "children": [
-          {"column": {"children": [
+          {"column": {
+            "loop": {"post_type": "post", "per_page": 6, "order_by": "date", "order": "desc", "include_terms": {"category": ["news"]}},
+            "children": [
             {"image": {"src": {"$loop_field": "image"}, "alt": ""}},
             {"text": {"html": {"$loop_field": "title", "before": "<h3>", "after": "</h3>"}}},
             {"text": {"html": {"$loop_field": "excerpt", "words": 20}}},
             {"link": {"label": "Read more", "url": {"$loop_field": "link"}}}
-          ]}}
+            ]
+          }}
         ]}}
       ]}
     }
@@ -176,8 +181,8 @@ First insert a row with **one** card. `grid_row` places the copies in equal trac
 }
 ```
 
-The result has `touched: [{"ref": "2.2", ...}]`, so the card is column `2.2.1`. Loop it in a second
-call:
+The result has `touched: [{"ref": "2.2", ...}]`, so the card is column `2.2.1`. To change the loop
+later, use `set_loop` with only the fields that change:
 
 ```json
 {
@@ -186,7 +191,7 @@ call:
   "operations": [
     {
       "op": "set_loop", "ref": "2.2.1",
-      "loop": {"post_type": "post", "per_page": 6, "order_by": "date", "order": "desc", "include_terms": {"category": ["news"]}}
+      "loop": {"per_page": 3, "order_by": "title", "order": "asc"}
     }
   ]
 }

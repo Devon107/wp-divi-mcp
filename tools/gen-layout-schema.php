@@ -16,14 +16,16 @@
 
 // phpcs:disable WordPress.WP.AlternativeFunctions, WordPress.Security.EscapeOutput
 
-foreach ( array( 'Block', 'D5', 'Theme', 'Patterns', 'LayoutError', 'LayoutTree' ) as $wpdm_ls_class ) {
+foreach ( array( 'Block', 'D5', 'Theme', 'Patterns', 'LayoutError', 'LayoutTree', 'Loops', 'IconAlign' ) as $wpdm_ls_class ) {
 	if ( ! class_exists( 'WPDM\\Divi\\' . $wpdm_ls_class ) ) {
 		require_once dirname( __DIR__ ) . '/includes/Divi/' . $wpdm_ls_class . '.php';
 	}
 }
 
 use WPDM\Divi\D5;
+use WPDM\Divi\IconAlign;
 use WPDM\Divi\LayoutTree;
+use WPDM\Divi\Loops;
 use WPDM\Divi\Patterns;
 use WPDM\Divi\Theme;
 
@@ -112,6 +114,7 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 			'image.height'                 => 'Image height (CSS).',
 			'link.icon_position'           => 'Icon position: "after" or "before".',
 			'icon.url'                     => 'Link URL.',
+			'icon.align'                   => array( 'Side of the icon. Without it, in a vertical column or group the icon follows the container or the text beside it.', array( 'enum' => IconAlign::SIDES ) ),
 			'heading.title'                => 'Heading text (plain).',
 			'button.label'                 => 'Button text.',
 			'blurb.image_src'              => 'Image URL instead of an icon.',
@@ -410,6 +413,62 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 	}
 
 	/**
+	 * Schema of `loop`.
+	 *
+	 * @return array
+	 */
+	function wpdm_ls_loop() {
+		$terms = array(
+			'type'        => 'object',
+			'description' => 'Per taxonomy, term slugs or ids: {"category": ["news", 7]}.',
+		);
+		$ids   = array(
+			'type'        => 'array',
+			'items'       => array( 'type' => array( 'integer', 'string' ) ),
+			'description' => 'Post ids.',
+		);
+		$props = array(
+			'post_type'       => array(
+				'anyOf'       => array(
+					array( 'type' => 'string' ),
+					array(
+						'type'  => 'array',
+						'items' => array( 'type' => 'string' ),
+					),
+				),
+				'description' => 'Post type or list of them. Default: post.',
+			),
+			'per_page'        => array(
+				'type'    => array( 'integer', 'string' ),
+				'description' => 'Number of posts, 1 to 100.',
+			),
+			'offset'          => array(
+				'type'    => array( 'integer', 'string' ),
+				'description' => 'Posts to skip, 0 to 10000.',
+			),
+			'order_by'        => array( 'enum' => Loops::ORDER_BY ),
+			'order'           => array( 'enum' => array_keys( Loops::ORDER ) ),
+			'include_terms'   => $terms,
+			'exclude_terms'   => $terms,
+			'include_posts'   => $ids,
+			'exclude_posts'   => $ids,
+			'exclude_current' => array(
+				'type'        => 'boolean',
+				'description' => 'Leave out the post being viewed.',
+			),
+		);
+		if ( array_keys( $props ) !== Loops::FIELDS ) {
+			throw new \RuntimeException( 'wpdm_ls_loop() does not list Loops::FIELDS' );
+		}
+		return array(
+			'description'          => 'Repeat the block once per post; put {"$loop_field": ...} values inside it. {} = the latest posts. No loop inside another loop. Copies need a grid_row or a row that wraps.',
+			'type'                 => 'object',
+			'additionalProperties' => false,
+			'properties'           => $props,
+		);
+	}
+
+	/**
 	 * The schema as an array.
 	 *
 	 * @return array
@@ -427,6 +486,9 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 			);
 			if ( $req ) {
 				$inner['required'] = $req;
+			}
+			if ( in_array( $name, LayoutTree::LOOPABLE, true ) ) {
+				$props['loop'] = array( '$ref' => '#/$defs/loop' );
 			}
 			$inner['properties']       = $props;
 			$defs[ 'node_' . $name ] = array(
@@ -698,6 +760,7 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 					'type'  => 'array',
 					'items' => array( '$ref' => '#/$defs/node' ),
 				),
+				'loop'     => wpdm_ls_loop(),
 				'attrs'    => array(
 					'description' => 'Divi attributes deep-merged into the block (raw Divi 5 shape, e.g. {"module": {"decoration": {...}}}). Value helpers are resolved anywhere inside, and may produce the whole object (e.g. {"$module_deco": {...}}).',
 					'type'        => 'object',

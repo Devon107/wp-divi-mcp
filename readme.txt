@@ -2,7 +2,7 @@
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.4.0
+Stable tag: 0.4.1
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,13 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 4. Add the URL to Claude as a custom connector, or use "Download for Claude Desktop" to install a Claude Desktop extension for that connection. The extension runs on your computer, so it also works on hosts that block Anthropic's cloud connector (such as WP Engine).
 
 == Changelog ==
+
+= 0.4.1 =
+* New: `loop` in a layout. A section, row, column or group can be created already looped, in `divi_edit_layout` (`insert`), `divi_create_page` and `divi_apply_layout`, so a published page never shows the card without its loop.
+* New: `align` for the `icon` helper.
+* Fixed: icons over left-aligned text came out centered. Icons and icon badges in new layouts now follow their column or group, or the text beside them. Icons in existing pages do not change.
+* Fixed: `align` of `body_text`, and of the intro of `section_header`, had no effect in Divi 5.21: the text stayed on the left. It now uses the Text Alignment setting of the module.
+* New: a warning when an icon in markup, or in an edited page, will not line up with the content around it.
 
 = 0.4.0 =
 * New: `divi_edit_layout` changes part of a Divi page without resending it: insert, update, move, duplicate or remove sections, rows and modules. The rest of the page stays exactly as it was. It backs up first, has a dry run, and refuses the edit if the page changed since it was inspected.

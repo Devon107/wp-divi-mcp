@@ -280,6 +280,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 	 * base_hash says "previous" continues from the one before it.
 	 */
 	public function test_editing_guide_examples_work() {
+		self::factory()->category->create( array( 'slug' => 'news' ) );
 		$text    = '<!-- wp:divi/text {"content":{"innerContent":{"desktop":{"value":"<p>x</p>"}}}} /-->';
 		$section = '<!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column -->' . $text . $text . '<!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->';
 		$page    = '<!-- wp:divi/placeholder -->' . $section . $section . $section . '<!-- /wp:divi/placeholder -->';
@@ -298,7 +299,6 @@ class KnowledgeTest extends WP_UnitTestCase {
 					$args['operations'][ $i ]['markup'] = LayoutInput::fragment( $op, $editor->parent_for( $op ) )['markup'];
 					unset( $args['operations'][ $i ]['layout'] );
 				} elseif ( 'set_loop' === $op['op'] && $op['loop'] ) {
-					unset( $op['loop']['include_terms'] ); // The example's category is not on the test site.
 					$args['operations'][ $i ]['loop'] = Loops::from_input( $op['loop'], array( 'post' ) );
 				}
 			}

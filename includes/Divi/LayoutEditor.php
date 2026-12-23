@@ -747,8 +747,15 @@ final class LayoutEditor {
 					}
 				}
 			}
-			if ( 'set_loop' === $t['op'] ) {
-				$this->warn_one_line( $index, $refs[ $at ], $t['i'] );
+			if ( in_array( $t['op'], array( 'set_loop', 'insert' ), true ) ) {
+				foreach ( $index->nodes() as $node ) {
+					if ( $node['ref'] === $refs[ $at ]['ref'] || ( 'insert' === $t['op'] && self::within( $node['ref'], $refs[ $at ]['ref'] ) ) ) {
+						$row = Loops::crowded_row( $index, $node );
+						if ( null !== $row ) {
+							$this->warnings[] = 'operations[' . $t['i'] . ']: all the copies will share one line, because the parent block ' . $row . ' (ref after this edit) does not wrap. Set ' . Loops::WRAP_PATH . ' to "wrap" on it.';
+						}
+					}
+				}
 			}
 			$landed[]  = array( $t['i'], $refs[ $at ]['ref'] );
 			$touched[] = array(
@@ -809,29 +816,6 @@ final class LayoutEditor {
 			}
 		}
 		return $pairs;
-	}
-
-	/**
-	 * Warn when all the copies of a looped block would share one line: its parent is a flex row
-	 * that does not wrap.
-	 *
-	 * @param BlockIndex $index Result.
-	 * @param array      $node  Looped block in the result.
-	 * @param int        $i     Operation index.
-	 * @return void
-	 */
-	private function warn_one_line( BlockIndex $index, array $node, int $i ): void {
-		if ( '' === $node['parent'] || ! Loops::is_on( $node['attrs'] ) ) {
-			return;
-		}
-		$path    = 'module.decoration.layout.desktop.value';
-		$parent  = $index->node( $node['parent'] );
-		$layout  = AttrPath::get( $parent['attrs'], $path );
-		$display = $layout->display ?? ( in_array( $parent['name'], array( 'divi/row', 'divi/row-inner' ), true ) ? 'flex' : 'block' );
-		if ( 'flex' !== $display || 0 === strpos( (string) ( $layout->flexWrap ?? '' ), 'wrap' ) || 0 === strpos( (string) ( $layout->flexDirection ?? '' ), 'column' ) ) {
-			return;
-		}
-		$this->warnings[] = 'operations[' . $i . ']: all the copies will share one line, because the parent block ' . $parent['ref'] . ' (ref after this edit) does not wrap. Set ' . $path . '.flexWrap to "wrap" on it.';
 	}
 
 	/**

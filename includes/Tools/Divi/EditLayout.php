@@ -11,6 +11,7 @@ use WPDM\Divi\AttrPath;
 use WPDM\Divi\BlockIndex;
 use WPDM\Divi\D5;
 use WPDM\Divi\EditError;
+use WPDM\Divi\IconAlign;
 use WPDM\Divi\LayoutEditor;
 use WPDM\Divi\LayoutInput;
 use WPDM\Divi\Loops;
@@ -323,7 +324,10 @@ final class EditLayout extends Tool {
 		}
 		return array(
 			'existing_errors' => count( $new->errors ),
-			'warnings'        => self::added( $old->warnings, $new->warnings ),
+			'warnings'        => array_merge(
+				self::added( $old->warnings, $new->warnings ),
+				self::added( IconAlign::warnings( $before ), IconAlign::warnings( $after ) )
+			),
 		);
 	}
 

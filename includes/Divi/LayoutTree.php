@@ -124,6 +124,11 @@ class LayoutTree {
 		'group'    => 'divi/group',
 	);
 
+	/**
+	 * Helpers that take `loop`: the block repeats once per post.
+	 */
+	const LOOPABLE = array( 'section', 'row', 'grid_row', 'column', 'group' );
+
 	const TOP_KEYS = array( 'builder_version', 'theme', 'global_colors', 'global_variables', 'custom_css', 'blocks' );
 
 	const SCHEMA_FILE = __DIR__ . '/schema/layout.schema.json';
@@ -201,6 +206,7 @@ class LayoutTree {
 					$blocks[] = $block;
 				}
 			}
+			IconAlign::apply( $blocks );
 		} finally {
 			D5::set_builder_version( $previous );
 		}
@@ -372,11 +378,54 @@ class LayoutTree {
 		if ( array_key_exists( 'children', $args ) ) {
 			$children = $this->children( $args['children'], "{$npath}.children", $name, $kind );
 		}
-		unset( $args['children'] );
+		$loop = $args['loop'] ?? null;
+		unset( $args['children'], $args['loop'] );
 		$values = $this->resolve_args( $args, $npath );
 
 		$call = $variadic ? array_merge( $children, array( $values ) ) : self::bind( $method, $values, $npath, $kind, null );
-		return self::invoke( $method, $call, $npath );
+		$block = self::invoke( $method, $call, $npath );
+		if ( null !== $loop ) {
+			$block->attrs = D5::merge( $block->attrs, array( 'module' => array( 'advanced' => array( 'loop' => D5::rv( self::loop( $loop, $children, "{$npath}.loop" ) ) ) ) ) );
+		}
+		return $block;
+	}
+
+	/**
+	 * Loop of a new block, as Divi stores it.
+	 *
+	 * @param mixed   $loop     Settings, as in set_loop of divi_edit_layout; {} = the latest posts.
+	 * @param Block[] $children Blocks inside it.
+	 * @param string  $path     Path.
+	 * @return array
+	 * @throws LayoutError On a wrong setting or a loop inside a loop.
+	 */
+	private static function loop( $loop, array $children, $path ) {
+		if ( ! self::is_object_value( $loop ) && ! self::is_empty( $loop ) ) {
+			throw new LayoutError( $path, 'expected an object with the loop settings, e.g. {"post_type": "post", "per_page": 6}; found ' . self::describe( $loop ) );
+		}
+		if ( self::has_loop( $children ) ) {
+			throw new LayoutError( $path, 'there is another loop inside this block, and Divi does not support nested loops' );
+		}
+		try {
+			$settings = Loops::from_input( (array) json_decode( (string) json_encode( $loop ), true ), array( 'post' ) ); // phpcs:ignore WordPress.WP.AlternativeFunctions.json_encode_json_encode
+			return (array) Loops::merge( null, $settings, array( Loops::class, 'new_id' ) );
+		} catch ( EditError $e ) {
+			throw new LayoutError( $path, $e->getMessage(), $e );
+		}
+	}
+
+	/**
+	 * @param Block[] $blocks Blocks.
+	 * @return bool Does one of them, or a block inside them, repeat?
+	 */
+	private static function has_loop( array $blocks ) {
+		foreach ( $blocks as $block ) {
+			$loop = $block->attrs['module']['advanced']['loop']['desktop']['value']['enable'] ?? null;
+			if ( 'on' === $loop || self::has_loop( (array) $block->children ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

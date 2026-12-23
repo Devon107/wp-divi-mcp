@@ -7,6 +7,7 @@
 
 use WPDM\Divi\Block;
 use WPDM\Divi\D5;
+use WPDM\Divi\IconAlign;
 use WPDM\Divi\LayoutError;
 use WPDM\Divi\LayoutTree;
 use WPDM\Divi\Patterns;
@@ -124,6 +125,7 @@ JSON;
 			),
 		);
 		D5::set_builder_version( '5.19.1' );
+		IconAlign::apply( $blocks );
 
 		$this->assertEquals( $blocks, $out['blocks'] );
 		$this->assertSame( D5::post_content( $blocks ), $out['content'] );

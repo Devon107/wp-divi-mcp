@@ -400,6 +400,75 @@ class EditLayoutTest extends WP_UnitTestCase {
 		}
 	}
 
+	private static function card( array $column = array(), string $row = 'grid_row' ): array {
+		return array( 'blocks' => array( array( $row => array( 'children' => array( array( 'column' => array_merge( array( 'children' => array( array( 'text' => array( 'html' => array( '$loop_field' => 'title', 'before' => '<h3>', 'after' => '</h3>' ) ) ) ) ), $column ) ) ) ) ) ) );
+	}
+
+	private static function in_section( array $layout ): array {
+		return array( 'op' => 'insert', 'position' => 'last_child', 'ref' => '1', 'layout' => $layout );
+	}
+
+	public function test_insert_a_looped_card_in_one_call() {
+		$news = self::factory()->category->create( array( 'slug' => 'wpdm-news' ) );
+		foreach ( array( 'Wpdm uno', 'Wpdm dos' ) as $title ) {
+			self::factory()->post->create( array( 'post_title' => $title, 'post_category' => array( $news ) ) );
+		}
+		$id     = $this->page( self::wrap( self::section( self::text( 'x' ) ) ), 'publish' );
+		$loop   = array( 'post_type' => 'post', 'per_page' => 6, 'include_terms' => array( 'category' => array( 'wpdm-news' ) ) );
+		$result = $this->edit( $this->admin, $id, array( self::in_section( self::card( array( 'loop' => $loop ) ) ) ), array( 'confirm_published' => true ) );
+		$this->assertSame( array(), $result['warnings'] );
+
+		$stored = AttrPath::get( BlockIndex::parse( self::raw( $id ) )->node( '1.2.1' )['attrs'], \WPDM\Divi\Loops::PATH );
+		$this->assertSame( 'on', $stored->enable );
+		$this->assertNotEmpty( $stored->loopId );
+		$this->assertSame( 'post_types', $stored->queryType );
+		$this->assertSame( 'post', $stored->subTypes[0]->value );
+		$this->assertSame( '6', $stored->postPerPage );
+		$this->assertSame( (string) $news, $stored->includePostWithSpecificTerms[0]->selectedOptions[0]->value );
+
+		$inspected = $this->ok( $this->admin, 'divi_inspect_page', array( 'post_id' => $id, 'mode' => 'block', 'ref' => '1.2.1' ) );
+		$this->assertStringContainsString( 'postPerPage', wp_json_encode( $inspected ) );
+	}
+
+	public function test_loop_in_a_new_page() {
+		$tree = array( 'blocks' => array( array( 'section' => array( 'children' => self::card( array( 'loop' => new stdClass() ) )['blocks'] ) ) ) );
+		$out  = $this->ok( $this->admin, 'divi_build_layout', array( 'layout' => $tree ) );
+		$this->assertStringContainsString( '"enable":"on"', $out['markup'] );
+		$tree['blocks'][0]['section']['children'] = self::card( array( 'loop' => array() ), 'row' )['blocks'];
+		$report = $this->ok( $this->admin, 'divi_validate_layout', array( 'layout' => $tree ) )['report'];
+		$this->assertStringContainsString( 'share one line', implode( "\n", $report['warnings'] ) );
+	}
+
+	public function test_a_looped_card_in_a_plain_row_warns() {
+		$id     = $this->page( self::wrap( self::section( self::text( 'x' ) ) ) );
+		$result = $this->edit( $this->admin, $id, array( self::in_section( self::card( array( 'loop' => array( 'per_page' => 3 ) ), 'row' ) ) ), array( 'dry_run' => true ) );
+		$this->assertCount( 1, preg_grep( '/^operations\[0\]: .*share one line/', $result['warnings'] ) );
+	}
+
+	public function test_wrong_loops_in_a_layout() {
+		$id = $this->page( self::wrap( self::section( self::text( 'x' ) ) ) );
+		foreach ( array( array( 'per_page' => 0 ), array( 'nope' => 1 ), array( 'post_type' => 'nope' ), 'post', array( 'post' ) ) as $loop ) {
+			$data = $this->refuses( 'invalid_layout', $this->admin, $id, array( self::in_section( self::card( array( 'loop' => $loop ) ) ) ) );
+			$this->assertStringContainsString( 'column.loop', $data['data']['path'] ?? $data['path'] );
+		}
+		$nested = self::card( array( 'loop' => array( 'per_page' => 2 ) ) );
+		$nested['blocks'][0]['grid_row']['loop'] = array( 'per_page' => 2 );
+		$this->refuses( 'invalid_layout', $this->admin, $id, array( self::in_section( $nested ) ) );
+
+		$looped = $this->page( self::wrap( self::section( self::text( 'x' ), ' {"module":{"advanced":{"loop":{"desktop":{"value":{"enable":"on","loopId":"a"}}}}}}' ) ) );
+		$this->refuses( 'unsupported_content', $this->admin, $looped, array( self::in_section( self::card( array( 'loop' => array() ) ) ) ) );
+	}
+
+	public function test_warns_about_a_new_icon_that_will_not_line_up() {
+		$id   = $this->page( self::wrap( self::section( self::text( '<p>x</p>' ) ) ) );
+		$icon = array( 'icon_value' => array( '$fa' => '&#xf0e0;' ) );
+		$op   = static function ( array $icon ) {
+			return array( 'op' => 'insert', 'position' => 'first_child', 'ref' => '1.1.1', 'layout' => array( 'blocks' => array( array( 'icon' => $icon ) ) ) );
+		};
+		$this->assertCount( 1, preg_grep( '/divi\/icon: .*icon\.advanced\.align/', $this->edit( $this->admin, $id, array( $op( $icon ) ), array( 'dry_run' => true ) )['warnings'] ) );
+		$this->assertSame( array(), $this->edit( $this->admin, $id, array( $op( $icon + array( 'align' => 'left' ) ) ) )['warnings'] );
+	}
+
 	public function test_static_css_of_the_page_is_dropped() {
 		$id  = $this->page( self::wrap( self::section( self::text( 'a' ) ) ) );
 		$dir = ET_Core_PageResource::get_cache_directory() . '/' . $id;
