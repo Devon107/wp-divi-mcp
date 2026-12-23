@@ -84,6 +84,13 @@ final class LayoutInput {
 			$envelope = $built['envelope'];
 			$images   = $built['images'];
 			$report   = Validator::validate_doc( $envelope, null, true, $site );
+			$index    = BlockIndex::parse( $content );
+			foreach ( $index->nodes() as $node ) {
+				$row = Loops::crowded_row( $index, $node );
+				if ( null !== $row ) {
+					$report->warn( "block {$node['ref']}: all the copies of this loop will share one line, because the row {$row} does not wrap. Use a grid_row, or set " . Loops::WRAP_PATH . ' to "wrap" on the row.' );
+				}
+			}
 		} elseif ( 'markup' === $source ) {
 			if ( ! is_string( $args['markup'] ) ) {
 				throw new ToolError( 'markup must be a string of block markup.', 'invalid_input' );
@@ -101,6 +108,10 @@ final class LayoutInput {
 			self::check_size( $content );
 			$envelope = $doc;
 			$report   = Validator::validate_doc( $doc, null, false, $site );
+		}
+
+		foreach ( IconAlign::warnings( $content ) as $warning ) {
+			$report->warn( $warning );
 		}
 
 		if ( $strict && ! $report->ok() ) {

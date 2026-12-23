@@ -1202,8 +1202,9 @@ class D5 {
 	 * Icon module. icon_value from fa_icon()/divi_icon().
 	 *
 	 * @param array|\stdClass $icon_value Icon reference.
-	 * @param array           $opts       size, color, url (""), attrs.
+	 * @param array           $opts       size, color, align, url (""), attrs.
 	 * @return Block
+	 * @throws \InvalidArgumentException On a wrong align.
 	 */
 	public static function icon( $icon_value, array $opts = array() ) {
 		$o     = self::opts(
@@ -1212,10 +1213,14 @@ class D5 {
 			array(
 				'size'  => null,
 				'color' => null,
+				'align' => null,
 				'url'   => '',
 				'attrs' => null,
 			)
 		);
+		if ( null !== $o['align'] && ! in_array( $o['align'], IconAlign::SIDES, true ) ) {
+			throw new \InvalidArgumentException( 'icon align must be left, center or right' );
+		}
 		$value = self::to_array( $icon_value );
 		if ( self::truthy( $o['url'] ) ) {
 			$value['url'] = $o['url'];
@@ -1227,6 +1232,9 @@ class D5 {
 		}
 		if ( self::truthy( $o['color'] ) ) {
 			$adv['color'] = self::rv( $o['color'] );
+		}
+		if ( null !== $o['align'] ) {
+			$adv['align'] = self::rv( $o['align'] );
 		}
 		if ( $adv ) {
 			$base['icon']['advanced'] = $adv;

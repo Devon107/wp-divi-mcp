@@ -18,6 +18,9 @@ final class Loops {
 	/** Where a pagination block names the loop it controls. */
 	const TARGET_PATH = 'module.advanced.targetLoop.desktop.value';
 
+	/** What makes the copies of a looped block go on to a new line. */
+	const WRAP_PATH = 'module.decoration.layout.desktop.value.flexWrap';
+
 	const ORDER_BY = array( 'date', 'modified', 'title', 'name', 'ID', 'author', 'menu_order', 'comment_count', 'parent', 'rand', 'none' );
 
 	const ORDER = array(
@@ -38,6 +41,24 @@ final class Loops {
 	public static function is_on( \stdClass $attrs ): bool {
 		$loop = AttrPath::get( $attrs, self::PATH );
 		return $loop instanceof \stdClass && 'on' === ( $loop->enable ?? null );
+	}
+
+	/**
+	 * Parent of a looped block whose copies would all share one line: a flex row that does not wrap.
+	 *
+	 * @param BlockIndex $index Blocks.
+	 * @param array      $node  Block.
+	 * @return string|null Ref of the parent; null = no loop, or no such problem.
+	 */
+	public static function crowded_row( BlockIndex $index, array $node ): ?string {
+		if ( '' === $node['parent'] || ! self::is_on( $node['attrs'] ) ) {
+			return null;
+		}
+		$parent  = $index->node( $node['parent'] );
+		$layout  = AttrPath::get( $parent['attrs'], 'module.decoration.layout.desktop.value' );
+		$display = $layout->display ?? ( in_array( $parent['name'], array( 'divi/row', 'divi/row-inner' ), true ) ? 'flex' : 'block' );
+		$wraps   = 0 === strpos( (string) ( $layout->flexWrap ?? '' ), 'wrap' ) || 0 === strpos( (string) ( $layout->flexDirection ?? '' ), 'column' );
+		return 'flex' !== $display || $wraps ? null : $parent['ref'];
 	}
 
 	/**

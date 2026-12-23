@@ -100,6 +100,9 @@ What real imports showed (the site owner reviewed generated pages):
 - A link's icon inherits the link text color, normal and hover. Never set an icon color
   (`icon.advanced.color`, `pill_link` `icon_color` / `icon_hover_color`) unless the icon must
   differ from the text: a fixed icon color does not follow the text on hover.
+- Divi centers an `icon` that has no alignment, even over text on the left. In a vertical column or
+  group the tree aligns it with the container, or with the text beside it; pass `align` to choose.
+  Do not fix it with CSS. When you `insert` only an icon into an existing column, pass `align`.
 - The Call To Action module is not part of this workflow: build CTAs as a styled row or column.
 
 Groups nest, so any structure is reachable. The column is usually the card (background,
@@ -222,6 +225,10 @@ Structure helpers:
 | `column` | `width` ("1_1"), `tablet`, `phone`, `attrs`, `children` | Width like `1_2`, `1_3`, `2_3`, `1_4`, `3_5`. Leave `width` out in a `grid_row` |
 | `group` | `direction`, `gap`, `align`, `justify`, `wrap`, `width`, `layout`, `tablet`, `phone`, `attrs`, `children` | Flex container (column by default). `direction: "row"` puts items side by side; `tablet`/`phone` override the layout, e.g. `{"flexDirection": "column"}` |
 
+All of them also take `loop`, which repeats the block once per post, e.g. `{"column": {"loop":
+{"post_type": "post", "per_page": 6}, "children": [...]}}` inside a `grid_row`. Write the values of
+each post with `$loop_field`. Fields: `divi://guide/editing`.
+
 Composition modules:
 
 | Helper | Args |
@@ -229,7 +236,7 @@ Composition modules:
 | `text` | `html` (required: `<p>`, `<h2>`, `<ul>`, `<a>`...), `attrs` |
 | `image` | `src` (required), `alt`, `title`, `url`, `attachment_id`, `width`, `height`, `attrs` |
 | `link` | `label` (required), `url`, `icon` (`{"$fa": ...}`), `icon_position` (`after` / `before`), `new_window`, `attrs` |
-| `icon` | `icon_value` (required, `{"$fa": ...}` or `{"$divi_icon": ...}`), `size`, `color`, `url`, `attrs` |
+| `icon` | `icon_value` (required, `{"$fa": ...}` or `{"$divi_icon": ...}`), `size`, `color`, `align` (`left` / `center` / `right`), `url`, `attrs` |
 | `breadcrumbs` | `home_text`, `separator`, `home_url`, `color`, `link_color`, `hover_color`, `size`, `attrs` |
 
 All-in-one modules (only when asked or needed): `heading` (`title`, `level`), `button`
