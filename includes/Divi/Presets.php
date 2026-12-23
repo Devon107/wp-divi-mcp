@@ -149,6 +149,42 @@ final class Presets {
 	}
 
 	/**
+	 * Preset ids given by a caller: one id or a list.
+	 *
+	 * @param mixed $value Value.
+	 * @return string[] Empty when it is not that.
+	 */
+	public static function input( $value ): array {
+		$list = is_string( $value ) ? array( $value ) : $value;
+		if ( ! is_array( $list ) || array_values( $list ) !== $list ) {
+			return array();
+		}
+		foreach ( $list as $id ) {
+			if ( ! is_string( $id ) || '' === trim( $id ) ) {
+				return array();
+			}
+		}
+		return array_values( array_unique( $list ) );
+	}
+
+	/**
+	 * Finds the attributes of module presets for LayoutTree and LayoutEditor.
+	 *
+	 * @return callable|null fn( string $module, string $id ): ?array. Null without Divi.
+	 */
+	public static function lookup(): ?callable {
+		if ( ! Env::divi_active() || ! class_exists( Env::GLOBAL_PRESET ) ) {
+			return null;
+		}
+		$data = null;
+		return static function ( string $module, string $id ) use ( &$data ) {
+			$data = $data ?? self::read();
+			$item = $data['module'][ $module ]['items'][ $id ] ?? null;
+			return is_array( $item ) ? (array) ( $item['attrs'] ?? array() ) : null;
+		};
+	}
+
+	/**
 	 * Where a preset is named. A default preset also applies to modules that name none; those are
 	 * not counted.
 	 *

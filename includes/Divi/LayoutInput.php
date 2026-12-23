@@ -185,7 +185,7 @@ final class LayoutInput {
 			$tree['builder_version'] = Env::divi_version();
 		}
 		try {
-			return LayoutTree::build( $tree, $parent );
+			return LayoutTree::build( $tree, $parent, Presets::lookup() );
 		} catch ( LayoutError $e ) {
 			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => $e->path() ) );
 		} catch ( \InvalidArgumentException $e ) {

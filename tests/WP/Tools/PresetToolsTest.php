@@ -336,4 +336,31 @@ class PresetToolsTest extends WP_UnitTestCase {
 		$this->assertSame( self::font( array( 'size' => '41px' ) ), self::stored( $id )['attrs'] );
 		$this->refuses( 'forbidden', 'divi_restore_backup', array( 'backup_id' => $done['backup_id'] ), $this->editor );
 	}
+
+	// ----- using presets ---------------------------------------------------
+
+	private function edit( int $page, array $operations, array $more = array() ): array {
+		return $this->ok( 'divi_edit_layout', $more + array( 'post_id' => $page, 'base_hash' => hash( 'sha256', self::raw( $page ) ), 'operations' => $operations ) );
+	}
+
+	public function test_set_preset_and_insert_with_a_preset() {
+		$id   = $this->create( 'Big', array( self::FONT . '.size' => '47px' ) );
+		$page = self::page( self::html( '<p>x</p>', self::font( array( 'size' => '20px', 'color' => '#111111' ) ) ) );
+		$out  = $this->edit(
+			$page,
+			array(
+				array( 'op' => 'set_preset', 'ref' => '1.1.1.1', 'preset' => $id, 'clear_styles' => true ),
+				array( 'op' => 'insert', 'ref' => '1.1.1.1', 'position' => 'after', 'layout' => array( 'blocks' => array( array( 'text' => array( 'html' => '<p>y</p>', 'preset' => $id ) ) ) ) ),
+			)
+		);
+		$this->assertSame( array(), $out['warnings'] );
+		$this->assertStringNotContainsString( '20px', self::raw( $page ) );
+		$this->assertSame( 2, substr_count( self::raw( $page ), '"modulePreset":["' . $id . '"]' ) );
+		$this->assertStringContainsString( '47px', self::css( $page ) );
+		$this->assertSame( 1, Presets::usage( $id )['total'] );
+
+		$other = $this->create( 'Pill', array( 'module.decoration.spacing.desktop.value.margin.top' => '1px' ), 'divi/button' );
+		$args  = array( 'post_id' => $page, 'base_hash' => hash( 'sha256', self::raw( $page ) ), 'operations' => array( array( 'op' => 'set_preset', 'ref' => '1.1.1.1', 'preset' => $other ) ) );
+		$this->assertStringContainsString( 'divi/text', $this->refuses( 'unknown_preset', 'divi_edit_layout', $args ) );
+	}
 }

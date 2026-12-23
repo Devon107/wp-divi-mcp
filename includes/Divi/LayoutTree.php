@@ -149,6 +149,11 @@ class LayoutTree {
 	private $theme_overrides = array();
 
 	/**
+	 * @var callable|null See build().
+	 */
+	private $presets;
+
+	/**
 	 * @var Theme|null Top-level theme (null = Patterns' default Theme).
 	 */
 	private $theme = null;
@@ -159,13 +164,15 @@ class LayoutTree {
 	 * Accepts json_decode() output in either mode (assoc arrays or stdClass objects; decode
 	 * with objects to keep empty `{}` distinct from `[]`).
 	 *
-	 * @param array       $tree   Tree.
-	 * @param string|null $parent Block that will hold the blocks, e.g. "divi/column"; null = the page.
+	 * @param array         $tree    Tree.
+	 * @param string|null   $parent  Block that will hold the blocks, e.g. "divi/column"; null = the page.
+	 * @param callable|null $presets fn( string $module, string $id ): ?array, the attributes of a
+	 *                               preset of the site. Without it, ids are written unchecked.
 	 * @return array{blocks: Block[], content: string, fragment: string, envelope: array, images: string[]}
 	 *         content is wrapped in divi/placeholder; fragment is not.
 	 * @throws LayoutError On any problem in the tree.
 	 */
-	public static function build( array $tree, ?string $parent = null ): array {
+	public static function build( array $tree, ?string $parent = null, ?callable $presets = null ): array {
 		$tree = self::normalize( $tree );
 		foreach ( $tree as $key => $unused ) {
 			if ( ! in_array( $key, self::TOP_KEYS, true ) ) {
@@ -195,7 +202,8 @@ class LayoutTree {
 			if ( isset( $tree['builder_version'] ) ) {
 				D5::set_builder_version( $tree['builder_version'] );
 			}
-			$builder = new self();
+			$builder          = new self();
+			$builder->presets = $presets;
 			if ( isset( $tree['theme'] ) ) {
 				$builder->theme_overrides = $builder->theme_array( $tree['theme'], 'theme' );
 				$builder->theme           = self::make_theme( $builder->theme_overrides, 'theme' );
@@ -378,16 +386,50 @@ class LayoutTree {
 		if ( array_key_exists( 'children', $args ) ) {
 			$children = $this->children( $args['children'], "{$npath}.children", $name, $kind );
 		}
-		$loop = $args['loop'] ?? null;
-		unset( $args['children'], $args['loop'] );
+		$loop    = $args['loop'] ?? null;
+		$presets = array();
+		if ( array_key_exists( 'preset', $args ) ) {
+			$presets = Presets::input( $args['preset'] );
+			if ( ! $presets ) {
+				throw new LayoutError( "{$npath}.preset", 'expected a preset id from divi_list_presets, or a list of ids; found ' . self::describe( $args['preset'] ) );
+			}
+		}
+		unset( $args['children'], $args['loop'], $args['preset'] );
 		$values = $this->resolve_args( $args, $npath );
+		$own    = $presets ? ( $values['attrs'] ?? null ) : null;
+		if ( $presets ) {
+			unset( $values['attrs'] );
+		}
 
 		$call = $variadic ? array_merge( $children, array( $values ) ) : self::bind( $method, $values, $npath, $kind, null );
 		$block = self::invoke( $method, $call, $npath );
+		if ( $presets ) {
+			// The preset wins over the style of the helper, and attrs wins over the preset.
+			$module       = Presets::owner( $block->name, $own ? D5::merge( $block->attrs, $own ) : $block->attrs );
+			$block->attrs = PresetStyle::without( $block->attrs, $this->preset_paths( $module, $presets ) );
+			$block->attrs = $own ? D5::merge( $block->attrs, $own ) : $block->attrs;
+
+			$block->attrs['modulePreset'] = $presets;
+		}
 		if ( null !== $loop ) {
 			$block->attrs = D5::merge( $block->attrs, array( 'module' => array( 'advanced' => array( 'loop' => D5::rv( self::loop( $loop, $children, "{$npath}.loop" ) ) ) ) ) );
 		}
 		return $block;
+	}
+
+	/**
+	 * Paths that some presets set.
+	 *
+	 * @param string   $module Module type.
+	 * @param string[] $ids    Preset ids.
+	 * @return string[]
+	 */
+	private function preset_paths( $module, array $ids ) {
+		$out = array();
+		foreach ( $this->presets ? $ids : array() as $id ) {
+			$out = array_merge( $out, PresetStyle::paths( (array) ( $this->presets )( $module, $id ) ) );
+		}
+		return $out;
 	}
 
 	/**
