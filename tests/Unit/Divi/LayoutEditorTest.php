@@ -83,6 +83,12 @@ class LayoutEditorTest extends TestCase {
 		$this->assertStringContainsString( 'module.nope', $out['warnings'][0] );
 	}
 
+	public function test_unset_items_means_the_inspected_list() {
+		$page = '<!-- wp:divi/section {"items":["0","1","2","3","4","5","6","7","8","9","10"],"o":[{"l":1},{"l":2},{"l":3}]} /-->';
+		$out  = self::edit( $page, array( 'op' => 'update', 'ref' => '1', 'unset' => array( 'items.0', 'items.10', 'items.2', 'o.0', 'o.1.l' ) ) );
+		$this->assertSame( '<!-- wp:divi/section {"items":["1","3","4","5","6","7","8","9"],"o":[{},{"l":3}]} /-->', $out['content'] );
+	}
+
 	/** @dataProvider bad_operations */
 	public function test_bad_operations( array $operations, string $needle ) {
 		$e = $this->refuses( 'invalid_argument', InspectorTest::PAGE, ...$operations );
@@ -359,6 +365,28 @@ class LayoutEditorTest extends TestCase {
 		$this->assertStringContainsString( '2.1.1.1', implode( ' ', $gone ) );
 		$this->assertSame( array(), self::edit( $page, array( 'op' => 'remove', 'ref' => '1.1.1.2' ) )['warnings'] );
 		$this->assertSame( array(), self::edit( $page, array( 'op' => 'move', 'ref' => '1.1.1.1', 'position' => 'last_child', 'to' => '2.1.1' ) )['warnings'] );
+	}
+
+	public function test_duplicate_gives_interactions_their_own_ids() {
+		$popup  = '<!-- wp:divi/text {"module":{"decoration":{"interactionTarget":"abc123"}}} /-->';
+		$button = '<!-- wp:divi/button {"module":{"decoration":{"interactionTrigger":"trg1","interactions":{"desktop":{"value":{"interactions":[{"id":"int1","triggerClass":"et-interaction-trigger-trg1","target":{"targetClass":"et-interaction-target-abc123,et-interaction-target-other"}}]}}}}}} /-->';
+		$out    = self::edit( self::page( $popup, $button, self::text( 'c' ) ), array( 'op' => 'duplicate', 'ref' => '1' ) );
+		$this->assertSame( array(), $out['warnings'] );
+		$index  = BlockIndex::parse( $out['content'] );
+		$target = AttrPath::get( $index->node( '2.1.1.1' )['attrs'], 'module.decoration.interactionTarget' );
+		$deco   = AttrPath::get( $index->node( '2.1.1.2' )['attrs'], 'module.decoration' );
+		$action = $deco->interactions->desktop->value->interactions[0];
+		$this->assertMatchesRegularExpression( '/^[a-z0-9]{10}$/', $target );
+		$this->assertSame( 'et-interaction-target-' . $target . ',et-interaction-target-other', $action->target->targetClass );
+		$this->assertNotSame( 'trg1', $deco->interactionTrigger );
+		$this->assertSame( 'et-interaction-trigger-' . $deco->interactionTrigger, $action->triggerClass );
+		$this->assertNotSame( 'int1', $action->id );
+		$this->assertStringContainsString( $popup . $button, $out['content'], 'the original stays' );
+
+		// A copied button alone still opens the original popup.
+		$out    = self::edit( self::page( $popup, $button, self::text( 'c' ) ), array( 'op' => 'duplicate', 'ref' => '1.1.1.2' ) );
+		$action = AttrPath::get( BlockIndex::parse( $out['content'] )->node( '1.1.1.3' )['attrs'], 'module.decoration.interactions.desktop.value.interactions.0' );
+		$this->assertStringStartsWith( 'et-interaction-target-abc123,', $action->target->targetClass );
 	}
 
 	public function test_parent_for() {

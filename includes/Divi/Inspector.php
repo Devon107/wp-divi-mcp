@@ -75,11 +75,18 @@ final class Inspector {
 				'name' => $index->node( $child )['name'],
 			);
 		}
+		$component = null;
+		for ( $n = $node; $n; $n = '' === $n['parent'] ? null : $index->node( $n['parent'] ) ) {
+			if ( $n['component'] ) {
+				$component = $n['ref'];
+			}
+		}
 		return array(
-			'ref'      => $node['ref'],
-			'name'     => $node['name'],
-			'attrs'    => $node['attrs'],
-			'children' => $children,
+			'ref'       => $node['ref'],
+			'name'      => $node['name'],
+			'component' => $component,
+			'attrs'     => $node['attrs'],
+			'children'  => $children,
 		);
 	}
 

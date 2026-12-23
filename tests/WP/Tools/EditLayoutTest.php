@@ -281,6 +281,25 @@ class EditLayoutTest extends WP_UnitTestCase {
 		$this->refuses( 'forbidden', $this->author, $this->page( self::wrap( self::section( self::text( 'a' ) ) ) ), array( self::set_text( '1.1.1.1', 'b' ) ) );
 	}
 
+	public function test_html_the_user_cannot_save_stays_in_other_blocks() {
+		$video = '<p>Video</p><iframe src="https://example.com/embed?a=1&b=2"></iframe>';
+		$id    = $this->page( self::wrap( self::section( self::text( $video ) . self::text( 'a' ) ) ), 'draft', $this->author );
+		$out   = $this->edit( $this->author, $id, array( self::set_text( '1.1.1.2', '<p>b</p>' . $video ), self::insert( self::section_tree( 'New ' . $video ) ), array( 'op' => 'duplicate', 'ref' => '1.1.1.1' ) ) );
+		$index = BlockIndex::parse( self::raw( $id ) );
+		$text  = static function ( $ref ) use ( $index ) {
+			return AttrPath::get( $index->node( $ref )['attrs'], self::TEXT_PATH );
+		};
+		$this->assertSame( $video, $text( '1.1.1.1' ) );
+		$this->assertSame( $video, $text( '1.1.1.2' ), 'the copy' );
+		$this->assertSame( '<p>b</p><p>Video</p>', $text( '1.1.1.3' ) );
+		$this->assertStringNotContainsString( 'iframe', $text( '2.1.1.1' ) );
+		$removed = array_values( preg_grep( '/account cannot save/', $out['warnings'] ) );
+		sort( $removed );
+		$this->assertCount( 2, $removed );
+		$this->assertStringStartsWith( 'operations[0]', $removed[0] );
+		$this->assertStringStartsWith( 'operations[1]', $removed[1] );
+	}
+
 	public function test_classic_and_empty_pages() {
 		foreach ( array( '', '<!-- wp:paragraph --><p>x</p><!-- /wp:paragraph -->', '[et_pb_section][/et_pb_section]' ) as $content ) {
 			$e = $this->refuses( 'unsupported_content', $this->admin, $this->page( $content ), array( self::insert( self::section_tree( 'x' ) ) ) );

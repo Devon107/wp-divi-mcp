@@ -58,11 +58,17 @@ final class LayoutEditor {
 	/** @var string[] */
 	private $warnings = array();
 
+	/** @var callable|null fn( string $block_name, mixed $value ): mixed, run on every value of set. */
+	private $clean;
+
 	/**
-	 * @param string $content Block markup.
+	 * @param string        $content Block markup.
+	 * @param callable|null $clean   fn( string $block_name, mixed $value ): mixed. Makes the values
+	 *                               of set safe to store; a changed value gives a warning.
 	 * @throws EditError unsupported_content.
 	 */
-	public function __construct( string $content ) {
+	public function __construct( string $content, ?callable $clean = null ) {
+		$this->clean = $clean;
 		$this->index = BlockIndex::parse( $content );
 		if ( ! $this->index->nodes() ) {
 			throw new EditError( 'This page has no Divi 5 blocks to edit. Use divi_apply_layout to give it a design.', 'unsupported_content' );
@@ -316,7 +322,7 @@ final class LayoutEditor {
 		$this->check_place( $node, $target['parent'], $same );
 		$text = substr( $this->index->content(), $node['start'], $node['end'] - $node['start'] );
 		if ( $copy ) {
-			$text = Loops::remap_ids( $text, array( Loops::class, 'new_id' ) );
+			$text = Interactions::remap_ids( Loops::remap_ids( $text, array( Loops::class, 'new_id' ) ) );
 			$ids  = array_unique( array_column( $this->ids( $node ), 'html' ) );
 			if ( $ids ) {
 				$this->warnings[] = 'operations[' . $i . ']: the copy repeats the HTML id(s) "' . implode( '", "', $ids ) . '"; give the copy other ids (module.advanced.htmlAttributes.desktop.value.id)';
@@ -569,8 +575,22 @@ final class LayoutEditor {
 			} catch ( LayoutError $e ) {
 				throw self::argument( $e->getMessage() );
 			}
+			if ( $this->clean ) {
+				$clean = ( $this->clean )( $node['name'], $value );
+				if ( D5::encode_attrs( (object) array( 'v' => $clean ) ) !== D5::encode_attrs( (object) array( 'v' => $value ) ) ) {
+					$this->warnings[] = 'operations[' . $i . ']: HTML that your account cannot save was changed or removed in ' . $path;
+				}
+				$value = $clean;
+			}
 			AttrPath::set( $attrs, (string) $path, $value );
 		}
+		// Last list items first, so every number means the item in the inspected list.
+		usort(
+			$unset,
+			static function ( $a, $b ) {
+				return strnatcmp( $b, $a );
+			}
+		);
 		foreach ( $unset as $path ) {
 			if ( ! AttrPath::unset( $attrs, $path ) ) {
 				$this->warnings[] = 'operations[' . $i . ']: ' . $node['ref'] . ' has no ' . $path . ' to unset';

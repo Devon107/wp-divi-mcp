@@ -9,6 +9,7 @@ namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\AttrPath;
 use WPDM\Divi\BlockIndex;
+use WPDM\Divi\D5;
 use WPDM\Divi\EditError;
 use WPDM\Divi\LayoutEditor;
 use WPDM\Divi\LayoutInput;
@@ -128,13 +129,14 @@ final class EditLayout extends Tool {
 		self::check_hash( $before, $args['base_hash'], 'Nothing was changed.' );
 
 		try {
-			$editor   = new LayoutEditor( $before );
+			$editor   = new LayoutEditor( $before, array( self::class, 'clean_value' ) );
 			$envelope = array(
 				'global_colors'    => array(),
 				'global_variables' => array(),
 			);
 			$images     = array();
-			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images );
+			$notes      = array();
+			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes );
 			$edit       = $editor->apply( $operations );
 		} catch ( EditError $e ) {
 			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
@@ -142,7 +144,7 @@ final class EditLayout extends Tool {
 		LayoutInput::check_size( $edit['content'] );
 
 		$checked  = self::validate( $before, $edit['content'], $envelope );
-		$warnings = array_merge( $edit['warnings'], $checked['warnings'] );
+		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'] );
 		$plan     = DiviSupport::plan_assets( $envelope, $images, $args, $ctx );
 		$lock     = self::lock_warning( $post->ID );
 		if ( null !== $lock ) {
@@ -195,7 +197,7 @@ final class EditLayout extends Tool {
 					$content = $editor->apply( $operations )['content'];
 				}
 				self::check_hash( self::stored( $post->ID ), $args['base_hash'], 'This edit was not written; the page keeps that other change, so do not restore the backup.' );
-				PostContentWriter::write( $post->ID, $content );
+				PostContentWriter::write( $post->ID, $content, false ); // Only the new parts were cleaned: the rest must not change.
 			} catch ( \Throwable $e ) {
 				throw DiviSupport::apply_failure( $e, $post->ID, $done['step'] ?? $step, $backup_id, $done['globals'], $done['uploaded'], false, '' );
 			}
@@ -229,10 +231,11 @@ final class EditLayout extends Tool {
 	 * @param array        $operations Operations as given.
 	 * @param array        $envelope   Collects the globals of the new content.
 	 * @param string[]     $images     Collects its image URLs.
+	 * @param string[]     $notes      Collects warnings.
 	 * @return array
 	 * @throws ToolError With the operation index in data.operation.
 	 */
-	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images ): array {
+	private static function resolve( LayoutEditor $editor, BlockIndex $index, array $operations, array &$envelope, array &$images, array &$notes ): array {
 		if ( count( $operations ) > LayoutEditor::MAX_OPERATIONS ) {
 			return $operations; // apply() refuses them.
 		}
@@ -244,7 +247,10 @@ final class EditLayout extends Tool {
 				if ( 'insert' === ( $op['op'] ?? null ) ) {
 					$new = LayoutInput::fragment( $op, $editor->parent_for( $op ) );
 					unset( $op['layout'] );
-					$op['markup'] = $new['markup'];
+					$op['markup'] = PostContentWriter::clean( $new['markup'] );
+					if ( $op['markup'] !== $new['markup'] ) {
+						$notes[] = "operations[{$i}]: HTML that your account cannot save was changed or removed in the new blocks";
+					}
 					$images       = array_merge( $images, $new['images'] );
 					foreach ( array_keys( $envelope ) as $key ) {
 						foreach ( (array) ( $new['envelope'][ $key ] ?? array() ) as $global ) {
@@ -271,6 +277,21 @@ final class EditLayout extends Tool {
 			$operations[ $i ] = $op;
 		}
 		return $operations;
+	}
+
+	/**
+	 * A new attribute value as the current user may save it.
+	 *
+	 * @param string $name  Block name.
+	 * @param mixed  $value Value.
+	 * @return mixed
+	 */
+	public static function clean_value( string $name, $value ) {
+		if ( current_user_can( 'unfiltered_html' ) ) {
+			return $value;
+		}
+		$markup = '<!-- wp:' . $name . ' ' . D5::encode_attrs( (object) array( 'v' => $value ) ) . ' /-->';
+		return BlockIndex::parse( PostContentWriter::clean( $markup ) )->node( '1' )['attrs']->v;
 	}
 
 	/**

@@ -33,7 +33,7 @@ row's first column, `2.1.1.3` the third module in that column.
   another column structure, insert a new row and remove the old one.
 - Placement follows the rules of a new layout: sections at the top level, rows in sections,
   modules in columns and groups.
-- Nothing inside a component instance (global item, shown as `component` by `mode: "block"`) can
+- Nothing inside a component instance (global item, `mode: "block"` gives the ref of the instance in `component`) can
   change; the whole instance can be moved, duplicated or removed.
 
 ## 3. Operations

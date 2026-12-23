@@ -49,6 +49,13 @@ class InspectorTest extends TestCase {
 		$this->assertSame( 'divi/row', $block['name'] );
 		$this->assertSame( '1_2,1_2', $block['attrs']->module->advanced->columnStructure->desktop->value );
 		$this->assertSame( array( array( 'ref' => '1.1.1', 'name' => 'divi/column' ) ), $block['children'] );
+		$this->assertNull( $block['component'] );
+	}
+
+	public function test_block_names_the_component_instance() {
+		$page = '<!-- wp:divi/section {"globalModule":"5"} --><!-- wp:divi/row /--><!-- /wp:divi/section -->';
+		$this->assertSame( '1', Inspector::block( $page, '1' )['component'] );
+		$this->assertSame( '1', Inspector::block( $page, '1.1' )['component'] );
 	}
 
 	public function test_section_example_paths_globals() {

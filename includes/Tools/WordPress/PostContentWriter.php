@@ -31,21 +31,36 @@ final class PostContentWriter {
 	}
 
 	/**
+	 * Markup as the current user may save it. Scripts, styles and SVG are left for check() to
+	 * refuse, so nobody loses them silently.
+	 *
+	 * @param string $markup Markup.
+	 * @return string
+	 */
+	public static function clean( string $markup ): string {
+		if ( current_user_can( 'unfiltered_html' ) || Segments::has_unsafe_markup( $markup, 'wp_kses_post' ) ) {
+			return $markup;
+		}
+		return Segments::sanitize( $markup, 'wp_kses_post' );
+	}
+
+	/**
 	 * Save the content. For users without unfiltered_html, core kses is replaced by the same
 	 * per-string kses the translation tools use (core kses escapes whole Divi block comments
 	 * whose attributes hold HTML), and content with scripts, styles or SVG is refused rather
 	 * than silently stripped.
 	 *
-	 * @param int    $post_id Post id.
-	 * @param string $content New content.
+	 * @param int    $post_id  Post id.
+	 * @param string $content  New content.
+	 * @param bool   $sanitize False when the caller already ran clean() on everything new.
 	 * @return void
 	 * @throws ToolError forbidden or update_failed.
 	 */
-	public static function write( int $post_id, string $content ): void {
+	public static function write( int $post_id, string $content, bool $sanitize = true ): void {
 		$kses = false !== has_filter( 'content_save_pre', 'wp_filter_post_kses' );
 		self::check( $content );
-		if ( ! current_user_can( 'unfiltered_html' ) ) {
-			$content = Segments::sanitize( $content, 'wp_kses_post' );
+		if ( $sanitize ) {
+			$content = self::clean( $content );
 		}
 		if ( $kses ) {
 			remove_filter( 'content_save_pre', 'wp_filter_post_kses' );
