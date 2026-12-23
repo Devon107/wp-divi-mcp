@@ -181,6 +181,9 @@ final class ComponentRef {
 	 */
 	public static function detach( \stdClass $attrs, string $original, array $map ): string {
 		self::refuse_unusual( $attrs );
+		if ( self::has_page_content( $original ) ) {
+			throw new EditError( 'This component has content of its own on each page, and a copy would lose it. Detach it in the Visual Builder.', 'unsupported_content' );
+		}
 		$index = BlockIndex::parse( $original );
 		$root  = $index->node( '1' );
 		$out   = '';
@@ -215,6 +218,22 @@ final class ComponentRef {
 			$pos  = $node['open_end'];
 		}
 		return $out . substr( $original, $pos, $root['end'] - $pos );
+	}
+
+	/**
+	 * Does each page fill some part of this component? Divi then keeps those blocks in the
+	 * page (localChildren, or a slot since 5.21), and shows nothing there without them.
+	 *
+	 * @param string $original Content of the component.
+	 * @return bool
+	 */
+	public static function has_page_content( string $original ): bool {
+		foreach ( BlockIndex::parse( $original )->nodes() as $node ) {
+			if ( 'divi/global-slot' === $node['name'] || ! empty( $node['attrs']->localChildren ) ) {
+				return true;
+			}
+		}
+		return false;
 	}
 
 	/**

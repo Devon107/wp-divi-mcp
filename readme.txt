@@ -2,7 +2,7 @@
 Requires at least: 6.2
 Tested up to: 7.1
 Requires PHP: 7.4
-Stable tag: 0.5.0
+Stable tag: 0.6.0
 License: GPLv2 or later
 License URI: https://www.gnu.org/licenses/gpl-2.0.html
 
@@ -24,6 +24,15 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 4. Add the URL to Claude as a custom connector, or use "Download for Claude Desktop" to install a Claude Desktop extension for that connection. The extension runs on your computer, so it also works on hosts that block Anthropic's cloud connector (such as WP Engine).
 
 == Changelog ==
+
+= 0.6.0 =
+* New: Divi components (global sections, rows and modules). `divi_list_components` lists them, where each one is used and which fields a page may change; `divi_create_component` turns a section, row or module of a page into one, and the page looks the same.
+* New: `component` in a layout tree shows a component of the site, in every tool that takes a layout.
+* New: in `divi_edit_layout`, `update` on a component changes the values that the page has of its own, and `detach` replaces it with an independent copy.
+* New: changing the original of a component names the published pages that will change, keeps its single main block, and clears the CSS that Divi generated for the site.
+* New: a component that is in use cannot go to the trash or stop being published.
+* New: the reference `divi://guide/components`.
+* Changed: `divi_apply_layout` no longer replaces the original of a component. Use `divi_edit_layout`.
 
 = 0.5.0 =
 * New: Divi presets. `divi_list_presets` lists them and shows where each one is used; `divi_save_preset` creates one from an existing module or from scratch, and changes one. Only style is stored, never text or links. All presets are backed up first, and a preset that is the default or is used by published content needs `confirm_in_use`.

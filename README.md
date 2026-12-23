@@ -34,16 +34,17 @@ WordPress tools (33; the SEO tools need Yoast SEO, and the translation tools exc
 - SEO (2): `seo_get`, `seo_update`
 - Translations (6): `i18n_status`, `i18n_get_translations`, `i18n_set_language`, `i18n_link_translation`, `i18n_extract`, `i18n_create_translation`
 
-Divi 5 tools (21; 17 need the Divi theme, `divi_build_layout`, `divi_validate_layout`, `divi_find_icon` and `divi_get_reference` always work):
+Divi 5 tools (23; 19 need the Divi theme, `divi_build_layout`, `divi_validate_layout`, `divi_find_icon` and `divi_get_reference` always work):
 
 - Layouts (3): `divi_build_layout`, `divi_validate_layout`, `divi_find_icon`
 - Pages (6): `divi_create_page`, `divi_apply_layout`, `divi_edit_layout`, `divi_export_page`, `divi_inspect_page`, `divi_set_page_css`
 - Backups (2): `divi_list_backups`, `divi_restore_backup`
 - Globals, status and reference (4): `divi_get_reference`, `divi_status`, `divi_get_globals`, `divi_merge_globals`
 - Presets (2): `divi_list_presets`, `divi_save_preset`
+- Components (2): `divi_list_components`, `divi_create_component`
 - Theme Builder (4): `divi_list_theme_builder_templates`, `divi_create_theme_builder_template`, `divi_delete_theme_builder_template`, `divi_set_theme_builder_layout`
 
-Resources: `divi://guide`, `divi://guide/editing`, `divi://guide/presets`, `divi://attributes`, `divi://modules/index`, `divi://schema/layout` and the template `divi://modules/{name}`. Prompts: `build_divi_page`, `match_existing_site`.
+Resources: `divi://guide`, `divi://guide/editing`, `divi://guide/presets`, `divi://guide/components`, `divi://attributes`, `divi://modules/index`, `divi://schema/layout` and the template `divi://modules/{name}`. Prompts: `build_divi_page`, `match_existing_site`.
 
 Safety: posts and pages only go to the trash (restorable), Divi changes are backed up first, new designs go to a draft, and changing a published page or the default website template needs an explicit confirmation flag. No plugin, theme or user management. `update_post` backs up the current content whenever it changes it, and a published page's content needs `confirm_published`. Two things are not recoverable that way: `update_menu_items` permanently deletes the menu items it removes (its result lists their definitions so they can be recreated), and `divi_delete_theme_builder_template` moves a Theme Builder template to Divi's trash (its layouts' content stays in the backups).
 

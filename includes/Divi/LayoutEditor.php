@@ -713,7 +713,12 @@ final class LayoutEditor {
 		}
 		$found = $this->original( $node );
 		foreach ( $this->index->nodes() as $inner ) {
-			if ( $inner['ref'] !== $node['ref'] && self::within( $inner['ref'], $node['ref'] ) && ! empty( $inner['attrs']->{ComponentRef::PATHS} ) ) {
+			if ( $inner['ref'] === $node['ref'] || ! self::within( $inner['ref'], $node['ref'] ) ) {
+				continue;
+			}
+			// Before 5.21 there is no list of own paths: having fields for them is all that shows.
+			$own = $inner['attrs']->{ComponentRef::PATHS} ?? $inner['attrs']->{ComponentRef::MAP} ?? null;
+			if ( $own ) {
 				throw new EditError( 'Block ' . $inner['ref'] . ' inside this component has values of its own on this page, and a copy would lose them. Detach it in the Visual Builder.', 'unsupported_content', array( 'ref' => $inner['ref'] ) );
 			}
 		}

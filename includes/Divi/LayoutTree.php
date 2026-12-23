@@ -452,6 +452,9 @@ class LayoutTree {
 			throw new LayoutError( "{$path}.id", $why, new EditError( $why, 'unknown_component', array( 'id' => $id ) ) );
 		}
 		self::check_placement( $found['block'], "component {$id} (" . $found['block'] . ')', $path, $parent );
+		if ( ComponentRef::has_page_content( $found['content'] ) ) {
+			throw new LayoutError( $path, "component {$id} has content of its own on each page, which only the Visual Builder can add; insert it there" );
+		}
 		$set = $args['set'] ?? array();
 		if ( ! self::is_object_value( $set ) && ! self::is_empty( $set ) ) {
 			throw new LayoutError( "{$path}.set", 'expected an object {"attribute path": value}; found ' . self::describe( $set ) );

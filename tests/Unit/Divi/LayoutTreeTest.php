@@ -704,7 +704,7 @@ JSON;
 	/** Section 1, row 2, text 3 (own text) and divi/fullwidth-header 4. */
 	private static function components(): callable {
 		return static function ( int $id ) {
-			$blocks = array( 1 => 'section', 2 => 'row', 3 => 'text', 4 => 'fullwidth-header' );
+			$blocks = array( 1 => 'section', 2 => 'row', 3 => 'text', 4 => 'fullwidth-header', 5 => 'group' );
 			if ( ! isset( $blocks[ $id ] ) ) {
 				return null;
 			}
@@ -712,7 +712,7 @@ JSON;
 				'id'      => $id,
 				'title'   => 'C' . $id,
 				'block'   => 'divi/' . $blocks[ $id ],
-				'content' => '<!-- wp:divi/' . $blocks[ $id ] . ' {"content":{"innerContent":{"desktop":{"value":"Base"}}}} /-->',
+				'content' => '<!-- wp:divi/' . $blocks[ $id ] . ' {' . ( 5 === $id ? '"localChildren":true,' : '' ) . '"content":{"innerContent":{"desktop":{"value":"Base"}}}} /-->',
 				'map'     => 3 === $id ? array( array( 'attrName' => 'content.innerContent' ) ) : array(),
 			);
 		};
@@ -738,6 +738,7 @@ JSON;
 		foreach ( array(
 			array( array( array( 'component' => array( 'id' => 3 ) ) ), 'top-level blocks must be sections' ),
 			array( self::component_in_column( array( 'component' => array( 'id' => 1 ) ) ), 'sections are only allowed' ),
+			array( self::component_in_column( array( 'component' => array( 'id' => 5 ) ) ), 'content of its own on each page' ),
 			array( self::component_in_column( array( 'component' => array( 'id' => 9 ) ) ), 'no published component with id 9' ),
 			array( self::component_in_column( array( 'component' => array( 'id' => '3' ) ) ), 'expected the id' ),
 			array( self::component_in_column( array( 'component' => array( 'id' => 3, 'foo' => 1 ) ) ), "unknown arg 'foo'" ),

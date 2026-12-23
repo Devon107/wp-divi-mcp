@@ -559,6 +559,8 @@ class LayoutEditorTest extends TestCase {
 	private static function components( int $id ): ?array {
 		$all = array(
 			35 => array( 'id' => 35, 'title' => 'Notice', 'block' => 'divi/text', 'content' => self::ORIGINAL, 'map' => array( array( 'attrName' => 'content.innerContent' ) ) ),
+			37 => array( 'id' => 37, 'title' => 'Card', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section {"localChildren":true} --><!-- wp:divi/row /--><!-- /wp:divi/section -->', 'map' => array() ),
+			38 => array( 'id' => 38, 'title' => 'Slot', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section --><!-- wp:divi/row --><!-- wp:divi/column --><!-- wp:divi/global-slot {"slotId":"s"} /--><!-- /wp:divi/column --><!-- /wp:divi/row --><!-- /wp:divi/section -->', 'map' => array() ),
 			36 => array( 'id' => 36, 'title' => 'Footer', 'block' => 'divi/section', 'content' => '<!-- wp:divi/section {"a":1} --><!-- wp:divi/row {"module":{"advanced":{"loop":{"desktop":{"value":{"enable":"on","loopId":"L1"}}}}}} /--><!-- /wp:divi/section -->', 'map' => array() ),
 		);
 		return $all[ $id ] ?? null;
@@ -635,6 +637,12 @@ class LayoutEditorTest extends TestCase {
 		$this->component_error( 'conflicting_operations', $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ), array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( self::TEXT_PATH => 'x' ) ) );
 		$inner = '<!-- wp:divi/global-layout {"globalModule":"36","blockName":"divi/section"} --><!-- wp:divi/row {"localAttrOverridePaths":["a.desktop.value"]} /--><!-- /wp:divi/global-layout -->';
 		$this->component_error( 'unsupported_content', $inner, array( 'op' => 'detach', 'ref' => '1' ) );
+		// Saved by an older Divi, which has no list of own paths.
+		$this->component_error( 'unsupported_content', str_replace( '"localAttrOverridePaths":["a.desktop.value"]', '"localAttrsMap":[{"attrName":"a"}]', $inner ), array( 'op' => 'detach', 'ref' => '1' ) );
+		// What is inside belongs to each page: a copy of the original would lose it.
+		foreach ( array( 37, 38 ) as $id ) {
+			$this->component_error( 'unsupported_content', '<!-- wp:divi/global-layout {"globalModule":"' . $id . '","blockName":"divi/section"} --><!-- wp:divi/row /--><!-- /wp:divi/global-layout -->', array( 'op' => 'detach', 'ref' => '1' ) );
+		}
 		$this->refuses( 'component_instance', $page, array( 'op' => 'detach', 'ref' => '1.1.1.1' ) );
 	}
 

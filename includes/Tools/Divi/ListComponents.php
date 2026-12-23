@@ -87,6 +87,9 @@ final class ListComponents extends Tool {
 		if ( '' === $found['block'] ) {
 			$row['note'] = 'Divi 4 format: open and save it in the Visual Builder before using it here.';
 		}
+		if ( '' !== $found['block'] && ComponentRef::has_page_content( $found['content'] ) ) {
+			$row['note'] = 'Each page has content of its own inside it: insert and detach it in the Visual Builder.';
+		}
 		$language = Components::language( $found['id'] );
 		return null === $language ? $row : $row + array( 'language' => $language );
 	}

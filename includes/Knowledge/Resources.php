@@ -27,6 +27,7 @@ final class Resources {
 	const GUIDE      = 'divi://guide';
 	const EDITING    = 'divi://guide/editing';
 	const PRESETS    = 'divi://guide/presets';
+	const COMPONENTS = 'divi://guide/components';
 	const ATTRIBUTES = 'divi://attributes';
 	const INDEX      = 'divi://modules/index';
 	const MODULE     = 'divi://modules/{name}';
@@ -77,6 +78,17 @@ final class Resources {
 					return self::file( 'presets.md' );
 				},
 				'Read before the first divi_save_preset: what presets are, how to create, assign and change them, with examples, limits and errors.'
+			)
+		);
+		$registry->add_resource(
+			new Resource(
+				self::COMPONENTS,
+				'Divi components',
+				self::MARKDOWN,
+				static function () {
+					return self::file( 'components.md' );
+				},
+				'Read before the first divi_create_component: what components are, how to create, insert, detach and change them, own values per page, limits and errors.'
 			)
 		);
 		$registry->add_resource(

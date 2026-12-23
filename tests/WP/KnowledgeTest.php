@@ -28,6 +28,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 		'divi://guide'         => 'text/markdown',
 		'divi://guide/editing' => 'text/markdown',
 		'divi://guide/presets' => 'text/markdown',
+		'divi://guide/components' => 'text/markdown',
 		'divi://attributes'    => 'text/markdown',
 		'divi://modules/index' => 'text/markdown',
 		'divi://schema/layout' => 'application/json',
@@ -104,6 +105,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 		$this->assertSame( self::knowledge( 'guide.md' ), $this->read( 'divi://guide' )['text'] );
 		$this->assertSame( self::knowledge( 'editing.md' ), $this->read( 'divi://guide/editing' )['text'] );
 		$this->assertSame( self::knowledge( 'presets.md' ), $this->read( 'divi://guide/presets' )['text'] );
+		$this->assertSame( self::knowledge( 'components.md' ), $this->read( 'divi://guide/components' )['text'] );
 		$this->assertSame( self::knowledge( 'attributes.md' ), $this->read( 'divi://attributes' )['text'] );
 		$this->assertSame( self::knowledge( 'modules/INDEX.md' ), $this->read( 'divi://modules/index' )['text'] );
 
@@ -251,7 +253,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 
 	public function test_registered_without_divi() {
 		$registry = Registrar::add( new Registry() );
-		$this->assertCount( 6, $registry->resources() );
+		$this->assertCount( 7, $registry->resources() );
 		$this->assertCount( 1, $registry->resource_templates() );
 		$this->assertCount( 2, $registry->prompts() );
 		$this->assertSame( array(), ( new Registry() )->resources() );
@@ -274,6 +276,8 @@ class KnowledgeTest extends WP_UnitTestCase {
 		}
 		$this->assertStringContainsString( 'divi://guide/editing', self::knowledge( 'guide.md' ) );
 		$this->assertStringContainsString( 'divi://guide/presets', self::knowledge( 'guide.md' ) );
+		$this->assertStringContainsString( 'divi://guide/components', self::knowledge( 'guide.md' ) );
+		$this->assertStringContainsString( 'divi_list_components', Instructions::text() );
 		$this->assertStringContainsString( 'confirm_in_use', Instructions::text() );
 		$this->assertStringContainsString( 'divi_edit_layout', Instructions::text() );
 		$this->assertLessThanOrEqual( Instructions::MAX, strlen( Instructions::text() ) );
@@ -311,6 +315,7 @@ class KnowledgeTest extends WP_UnitTestCase {
 			$this->assertSame( array(), Validator::validate_content( $out['content'] )->errors, $json );
 			$content = $out['content'];
 		}
+		$seen['detach'] = true; // Its example is in the components guide, which needs a component.
 		$this->assertCount( count( LayoutEditor::FIELDS ), $seen, implode( ', ', array_keys( $seen ) ) );
 	}
 }

@@ -182,16 +182,14 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		if ( ! function_exists( 'pll_set_post_language' ) ) {
 			$this->markTestSkipped( 'Needs WPDM_TEST_POLYLANG=1.' );
 		}
-		foreach ( array( 'en' => 'English', 'es' => 'Español' ) as $slug => $name ) {
-			PLL()->model->add_language( array( 'name' => $name, 'slug' => $slug, 'locale' => 'en' === $slug ? 'en_US' : 'es_ES', 'rtl' => 0, 'term_group' => 0 ) );
-		}
+		wpdm_test_polylang_languages(); // The suite deletes them after each class.
 		$text = ComponentsTest::component( ComponentsTest::text( 'Hola' ) );
 		$page = ComponentsTest::page( '', array( 'post_status' => 'draft' ) );
-		pll_set_post_language( $text, 'es' );
+		pll_set_post_language( $text, 'fr' );
 		pll_set_post_language( $page, 'en' );
-		$this->assertSame( 'es', $this->ok( 'divi_list_components', array( 'id' => $text ) )['components'][0]['language'] );
+		$this->assertSame( 'fr', $this->ok( 'divi_list_components', array( 'id' => $text ) )['components'][0]['language'] );
 		$out = $this->ok( 'divi_apply_layout', array( 'post_id' => $page, 'layout' => self::tree( array( 'component' => array( 'id' => $text ) ) ) ) );
-		$this->assertCount( 1, preg_grep( '/is in es and the page is in en/', $out['warnings'] ) );
+		$this->assertCount( 1, preg_grep( '/is in fr and the page is in en/', $out['warnings'] ) );
 	}
 
 	// ----- own values and detach -------------------------------------------
@@ -571,5 +569,43 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$this->assertSame( 'publish', get_post_status( $text ) );
 		$this->ok( 'update_post', array( 'id' => $free, 'status' => 'draft' ) );
 		$this->ok( 'trash_post', array( 'id' => $free ) );
+	}
+
+	// ----- guide -----------------------------------------------------------
+
+	/** Every example of the guide is a call that works, one after the other, on this page. */
+	public function test_components_guide_examples_work() {
+		$text = (string) file_get_contents( WPDM_DIR . 'knowledge/components.md' );
+		preg_match_all( '/^`(divi_\w+)`:\n\n```json\n(.*?)\n```$/ms', $text, $m, PREG_SET_ORDER );
+		$this->assertSame( substr_count( $text, '```json' ), count( $m ), 'each example names its tool' );
+		$page = ComponentsTest::page( ComponentsTest::text( 'a' ) . ComponentsTest::text( 'b' ), array( 'post_status' => 'draft' ) );
+		$id   = 0;
+		$seen = array();
+		foreach ( $m as $example ) {
+			$json = strtr(
+				preg_replace( '/: 34\b/', ': ' . $id, preg_replace( '/"post_id": 12\b/', '"post_id": ' . $page, $example[2] ) ),
+				array(
+					'<content_hash>'   => hash( 'sha256', self::raw( $page ) ),
+					'<component_hash>' => $id ? hash( 'sha256', self::raw( $id ) ) : '',
+				)
+			);
+			$args = json_decode( $json, true );
+			$this->assertIsArray( $args, $json );
+			$out = $this->ok( $example[1], $args );
+			$this->assertSame( array(), $out['warnings'] ?? array(), $json );
+			foreach ( $args['operations'] ?? array() as $op ) {
+				$seen[] = $op['op'];
+			}
+			$seen[] = $example[1];
+			if ( isset( $out['component']['id'] ) ) {
+				$id = $out['component']['id'];
+				// What the user does in Divi: allow the text to differ.
+				wp_update_post( array( 'ID' => $id, 'post_content' => wp_slash( str_replace( 'wp:divi/text {', 'wp:divi/text {"localAttrsMap":[{"attrName":"content.innerContent"}],', self::raw( $id ) ) ) ) );
+			}
+		}
+		$this->assertSame( array(), array_diff( array( 'divi_list_components', 'divi_create_component', 'insert', 'update', 'detach' ), $seen ) );
+		foreach ( array( 'unknown_component', 'component_instance', 'component_in_use', 'component_loop', 'duplicate_name', 'unsupported_content', 'content_changed', 'confirmation_required', 'forbidden', 'invalid_position' ) as $code ) {
+			$this->assertStringContainsString( '`' . $code . '`', $text );
+		}
 	}
 }
