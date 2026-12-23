@@ -27,7 +27,8 @@ final class Inspector {
 
 	/**
 	 * Outline of sections, rows and modules with text snippets. Sections hidden
-	 * on desktop, tablet and phone are marked [HIDDEN].
+	 * on desktop, tablet and phone are marked [HIDDEN]. Each line starts with the block's ref
+	 * (see BlockIndex).
 	 *
 	 * @param string $content Block markup.
 	 * @param int    $depth   Levels to show (1 = top-level sections only).
@@ -35,7 +36,7 @@ final class Inspector {
 	 */
 	public static function tree( string $content, int $depth = 6 ): string {
 		$lines = array();
-		self::tree_lines( self::parse( $content ), 0, max( 1, $depth ), $lines );
+		self::tree_lines( self::parse( $content ), 0, max( 1, $depth ), $lines, '' );
 		return implode( "\n", $lines );
 	}
 
@@ -54,6 +55,32 @@ final class Inspector {
 			throw new \OutOfRangeException( 'Section ' . $n . ' does not exist; the content has ' . count( $nodes ) . ' section(s) at the top level.' );
 		}
 		return self::export_node( $nodes[ $n - 1 ] );
+	}
+
+	/**
+	 * One block by ref: its full attrs and which blocks it holds.
+	 *
+	 * @param string $content Block markup.
+	 * @param string $ref     Ref.
+	 * @return array{ref: string, name: string, attrs: \stdClass, children: array}
+	 * @throws EditError invalid_ref or unsupported_content.
+	 */
+	public static function block( string $content, string $ref ): array {
+		$index    = BlockIndex::parse( $content );
+		$node     = $index->node( $ref );
+		$children = array();
+		foreach ( $node['children'] as $child ) {
+			$children[] = array(
+				'ref'  => $child,
+				'name' => $index->node( $child )['name'],
+			);
+		}
+		return array(
+			'ref'      => $node['ref'],
+			'name'     => $node['name'],
+			'attrs'    => $node['attrs'],
+			'children' => $children,
+		);
 	}
 
 	/**
@@ -207,13 +234,15 @@ final class Inspector {
 	 * @param array[]  $nodes Nodes.
 	 * @param int      $level Level.
 	 * @param int      $depth Max levels.
-	 * @param string[] $lines Output.
+	 * @param string[] $lines  Output.
+	 * @param string   $parent Ref of the parent, '' at the top.
 	 * @return void
 	 */
-	private static function tree_lines( array $nodes, int $level, int $depth, array &$lines ): void {
+	private static function tree_lines( array $nodes, int $level, int $depth, array &$lines, string $parent ): void {
 		$i = 0;
 		foreach ( $nodes as $node ) {
 			++$i;
+			$ref   = ( '' === $parent ? '' : $parent . '.' ) . $i;
 			$label = str_replace( 'divi/', '', $node['name'] );
 			if ( 'divi/section' === $node['name'] ) {
 				$label = 'SECTION ' . $i;
@@ -228,9 +257,9 @@ final class Inspector {
 					$extra = ' (' . $cs . ')';
 				}
 			}
-			$lines[] = rtrim( str_repeat( '  ', $level ) . $label . $extra . '  ' . self::snippet( $node['attrs'] ) );
+			$lines[] = rtrim( str_repeat( '  ', $level ) . $ref . '  ' . $label . $extra . '  ' . self::snippet( $node['attrs'] ) );
 			if ( $level + 1 < $depth ) {
-				self::tree_lines( $node['children'], $level + 1, $depth, $lines );
+				self::tree_lines( $node['children'], $level + 1, $depth, $lines, $ref );
 			}
 		}
 	}
