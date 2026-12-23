@@ -88,6 +88,7 @@ class LayoutTree {
 		'radius'      => 'radius',
 		'color_var'   => 'color_var',
 		'content_var' => 'content_var',
+		'loop_field'  => 'loop_field',
 		'fa'          => 'fa_icon',
 		'divi_icon'   => 'divi_icon',
 		'font'        => 'font',
@@ -102,8 +103,9 @@ class LayoutTree {
 	 * Keys allowed next to a value helper's key in the same object.
 	 */
 	const VALUE_SIBLINGS = array(
-		'fa'        => array( 'weight' ),
-		'color_var' => array( 'opacity' ),
+		'fa'         => array( 'weight' ),
+		'color_var'  => array( 'opacity' ),
+		'loop_field' => array( 'before', 'after', 'words', 'read_more', 'size', 'format', 'taxonomy', 'separator', 'links', 'key' ),
 	);
 
 	/**
@@ -885,6 +887,11 @@ class LayoutTree {
 				$call = array( $arg, array_key_exists( 'weight', $object ) ? $this->resolve( $object['weight'], $path ) : '900' );
 				break;
 
+			case 'loop_field':
+				unset( $object[ $label ] );
+				$call = array( $this->resolve( $arg, $path ), $this->resolve_args( $object, $path ) );
+				break;
+
 			default: // content_var, divi_icon.
 				$arg = $this->resolve( $arg, $path );
 				if ( ! is_string( $arg ) || '' === $arg ) {
@@ -908,6 +915,7 @@ class LayoutTree {
 			'radius'      => '$radius expects one value ("16px", or a list of 1 or 4 values: [top_left, top_right, bottom_right, bottom_left]) or {"top_left", ...}',
 			'color_var'   => '$color_var expects a global color id string like "gcid-primary-color" (optional sibling "opacity") or {"id": "gcid-...", "opacity"?: n}',
 			'content_var' => '$content_var expects a global variable id string like "gvid-abc123"',
+			'loop_field'  => '$loop_field expects a field name (' . implode( ', ', array_keys( D5::LOOP_FIELDS ) ) . '), e.g. {"$loop_field": "title", "before": "<h3>", "after": "</h3>"}',
 			'fa'          => '$fa expects a Font Awesome entity string like "&#xf19d;" (optional sibling "weight", default "900")',
 			'divi_icon'   => '$divi_icon expects a Divi icon entity string like "&#xe00b;"',
 			'font'        => '$font expects an object like {"element"?: "title", "desktop": {...}, "group"?: "font"}',

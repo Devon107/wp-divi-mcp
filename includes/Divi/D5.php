@@ -231,6 +231,87 @@ class D5 {
 	}
 
 	/**
+	 * Fields of loop_field(): Divi's name and the options each one takes.
+	 */
+	const LOOP_FIELDS = array(
+		'title'   => array( 'loop_post_title', array( 'before', 'after' ) ),
+		'excerpt' => array( 'loop_post_excerpt', array( 'before', 'after', 'words', 'read_more' ) ),
+		'image'   => array( 'loop_post_featured_image', array( 'size' ) ),
+		'link'    => array( 'loop_post_link', array( 'before', 'after' ) ),
+		'date'    => array( 'loop_post_date', array( 'before', 'after', 'format' ) ),
+		'author'  => array( 'loop_post_author', array( 'before', 'after' ) ),
+		'terms'   => array( 'loop_post_terms', array( 'before', 'after', 'taxonomy', 'separator', 'links' ) ),
+		'custom'  => array( 'loop_post_meta_key_manual_custom_field', array( 'before', 'after', 'key' ) ),
+	);
+
+	/**
+	 * A field of the current post of a loop, e.g. loop_field("title", ["before" => "<h3>", "after" => "</h3>"]).
+	 *
+	 * @param string $field Key of LOOP_FIELDS.
+	 * @param array  $opts  Options of that field.
+	 * @return string
+	 * @throws \InvalidArgumentException On an unknown field or option.
+	 */
+	public static function loop_field( $field, array $opts = array() ) {
+		if ( ! is_string( $field ) || ! isset( self::LOOP_FIELDS[ $field ] ) ) {
+			throw new \InvalidArgumentException( 'loop_field: expected one of ' . implode( ', ', array_keys( self::LOOP_FIELDS ) ) );
+		}
+		list( $name, $allowed ) = self::LOOP_FIELDS[ $field ];
+		foreach ( $opts as $key => $value ) {
+			if ( ! in_array( $key, $allowed, true ) ) {
+				throw new \InvalidArgumentException( "loop_field: {$field} has no option '{$key}'. Options: " . implode( ', ', $allowed ) );
+			}
+			if ( ! is_scalar( $value ) ) {
+				throw new \InvalidArgumentException( "loop_field: {$key} must be a string" );
+			}
+		}
+		$text     = static function ( $key, $default_value = '' ) use ( $opts ) {
+			return isset( $opts[ $key ] ) ? (string) $opts[ $key ] : $default_value;
+		};
+		$settings = 'image' === $field ? array() : array(
+			'before' => $text( 'before' ),
+			'after'  => $text( 'after' ),
+		);
+
+		$settings['loop_position'] = '';
+		switch ( $field ) {
+			case 'excerpt':
+				$settings['words']           = $text( 'words' );
+				$settings['read_more_label'] = $text( 'read_more' );
+				break;
+			case 'image':
+				$settings['thumbnail_size'] = $text( 'size', 'large' );
+				break;
+			case 'date':
+				$settings['date_format']        = '' === $text( 'format' ) ? 'default' : 'custom';
+				$settings['custom_date_format'] = $text( 'format' );
+				break;
+			case 'terms':
+				$settings['taxonomy_type'] = $text( 'taxonomy', 'category' );
+				$settings['separator']     = $text( 'separator', ', ' );
+				$settings['links']         = in_array( $opts['links'] ?? false, array( true, 'on' ), true ) ? 'on' : 'off';
+				break;
+			case 'custom':
+				if ( '' === $text( 'key' ) ) {
+					throw new \InvalidArgumentException( 'loop_field: custom needs key, the custom field name' );
+				}
+				$settings['select_loop_meta_key'] = 'loop_post_meta_key_manual_custom_field_value';
+				$settings['loop_meta_key']        = $text( 'key' );
+				break;
+		}
+		$payload = self::py_dumps(
+			array(
+				'type'  => 'content',
+				'value' => array(
+					'name'     => $name,
+					'settings' => $settings,
+				),
+			)
+		);
+		return '$variable(' . $payload . ')$';
+	}
+
+	/**
 	 * Deep-merge dicts left to right (later wins). Lists are replaced, not merged.
 	 *
 	 * Falsy arguments (null, [], empty \stdClass) are skipped. A result (or nested

@@ -130,4 +130,56 @@ class D5Test extends TestCase {
 			$this->assertDoesNotMatchRegularExpression( '/\b(wp_[a-z_]+|esc_[a-z_]+|apply_filters|add_action|ABSPATH)\b/', $src, $file );
 		}
 	}
+
+	/** @dataProvider loop_fields */
+	public function test_loop_field( string $field, array $opts, string $name, array $settings ) {
+		$token = D5::loop_field( $field, $opts );
+		$this->assertStringStartsWith( '$variable(', $token );
+		$this->assertStringEndsWith( ')$', $token );
+		$this->assertSame(
+			array(
+				'type'  => 'content',
+				'value' => array(
+					'name'     => $name,
+					'settings' => $settings,
+				),
+			),
+			json_decode( substr( $token, 10, -2 ), true )
+		);
+	}
+
+	public static function loop_fields(): array {
+		$base = array( 'before' => '', 'after' => '', 'loop_position' => '' );
+		return array(
+			'title'         => array( 'title', array( 'before' => '<h3>', 'after' => '</h3>' ), 'loop_post_title', array( 'before' => '<h3>', 'after' => '</h3>', 'loop_position' => '' ) ),
+			'excerpt'       => array( 'excerpt', array( 'words' => 20, 'read_more' => 'More' ), 'loop_post_excerpt', $base + array( 'words' => '20', 'read_more_label' => 'More' ) ),
+			'excerpt bare'  => array( 'excerpt', array(), 'loop_post_excerpt', $base + array( 'words' => '', 'read_more_label' => '' ) ),
+			'image'         => array( 'image', array(), 'loop_post_featured_image', array( 'loop_position' => '', 'thumbnail_size' => 'large' ) ),
+			'image size'    => array( 'image', array( 'size' => 'full' ), 'loop_post_featured_image', array( 'loop_position' => '', 'thumbnail_size' => 'full' ) ),
+			'link'          => array( 'link', array(), 'loop_post_link', $base ),
+			'date'          => array( 'date', array(), 'loop_post_date', $base + array( 'date_format' => 'default', 'custom_date_format' => '' ) ),
+			'date format'   => array( 'date', array( 'format' => 'd M Y' ), 'loop_post_date', $base + array( 'date_format' => 'custom', 'custom_date_format' => 'd M Y' ) ),
+			'author'        => array( 'author', array(), 'loop_post_author', $base ),
+			'terms'         => array( 'terms', array(), 'loop_post_terms', $base + array( 'taxonomy_type' => 'category', 'separator' => ', ', 'links' => 'off' ) ),
+			'terms options' => array( 'terms', array( 'taxonomy' => 'post_tag', 'separator' => ' | ', 'links' => true ), 'loop_post_terms', $base + array( 'taxonomy_type' => 'post_tag', 'separator' => ' | ', 'links' => 'on' ) ),
+			'custom'        => array( 'custom', array( 'key' => 'price' ), 'loop_post_meta_key_manual_custom_field', $base + array( 'select_loop_meta_key' => 'loop_post_meta_key_manual_custom_field_value', 'loop_meta_key' => 'price' ) ),
+		);
+	}
+
+	/** @dataProvider bad_loop_fields */
+	public function test_loop_field_refuses( string $field, array $opts, string $needle ) {
+		$this->expectException( InvalidArgumentException::class );
+		$this->expectExceptionMessage( $needle );
+		D5::loop_field( $field, $opts );
+	}
+
+	public static function bad_loop_fields(): array {
+		return array(
+			'unknown field'  => array( 'price', array(), 'title, excerpt, image' ),
+			'foreign option' => array( 'title', array( 'words' => 5 ), 'before, after' ),
+			'image before'   => array( 'image', array( 'before' => 'x' ), 'size' ),
+			'custom no key'  => array( 'custom', array(), 'key' ),
+			'not a scalar'   => array( 'title', array( 'before' => array( 'x' ) ), 'before' ),
+		);
+	}
 }

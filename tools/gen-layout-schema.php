@@ -567,6 +567,22 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 				),
 				array(),
 			),
+			'loop_field'  => array(
+				'A field of the current post inside a Divi loop: {"$loop_field": "title", "before": "<h3>", "after": "</h3>"}. Siblings by field: title, link, author: before, after; excerpt: also words, read_more; date: also format (PHP date format); terms: also taxonomy, separator, links; custom: also key (custom field name, required); image: only size. Use image as an image src and link as a URL.',
+				array( 'enum' => array_keys( D5::LOOP_FIELDS ) ),
+				array(
+					'before'    => array( 'type' => 'string' ),
+					'after'     => array( 'type' => 'string' ),
+					'words'     => array( 'type' => array( 'integer', 'string' ) ),
+					'read_more' => array( 'type' => 'string' ),
+					'size'      => array( 'type' => 'string' ),
+					'format'    => array( 'type' => 'string' ),
+					'taxonomy'  => array( 'type' => 'string' ),
+					'separator' => array( 'type' => 'string' ),
+					'links'     => array( 'type' => array( 'boolean', 'string' ) ),
+					'key'       => array( 'type' => 'string' ),
+				),
+			),
 			'fa'          => array(
 				'Font Awesome icon value, e.g. {"$fa": "&#xf19d;"} or {"$fa": "&#xf0e0;", "weight": "400"}.',
 				array( 'type' => 'string' ),
@@ -687,15 +703,16 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 					'type'        => 'object',
 				),
 				'value'    => array(
-					'description' => 'Any JSON value. Value helper keys start with "$" ($rv, $box, $radius, $color_var, $content_var, $fa, $divi_icon, $font, $flex, $grid, $card, $module_deco, $merge): an object is a helper call when exactly one of its keys is a $helper and its other keys are that helper\'s siblings ($fa: weight; $color_var: opacity); any other key next to a $helper, or two $helpers in one object, is an error (combine helpers with $merge). Keys without "$" are always plain data, so attrs copied from real Divi exports (decoration.font.font, border radius...) pass through; their values are still resolved recursively. {"$literal": X} yields X untouched.',
+					'description' => 'Any JSON value. Value helper keys start with "$" ($rv, $box, $radius, $color_var, $content_var, $loop_field, $fa, $divi_icon, $font, $flex, $grid, $card, $module_deco, $merge): an object is a helper call when exactly one of its keys is a $helper and its other keys are that helper\'s siblings ($fa: weight; $color_var: opacity; $loop_field: before, after, words...); any other key next to a $helper, or two $helpers in one object, is an error (combine helpers with $merge). Keys without "$" are always plain data, so attrs copied from real Divi exports (decoration.font.font, border radius...) pass through; their values are still resolved recursively. {"$literal": X} yields X untouched.',
 					'anyOf'       => array_merge( $value_refs, array( array( 'type' => array( 'string', 'number', 'boolean', 'null', 'array', 'object' ) ) ) ),
 				),
 				'string'   => array(
-					'description' => 'A string (or number), or a helper that resolves to one ({"$color_var": ...}, {"$content_var": ...}).',
+					'description' => 'A string (or number), or a helper that resolves to one ({"$color_var": ...}, {"$content_var": ...}, {"$loop_field": ...}).',
 					'anyOf'       => array(
 						array( 'type' => array( 'string', 'number' ) ),
 						array( '$ref' => '#/$defs/value_color_var' ),
 						array( '$ref' => '#/$defs/value_content_var' ),
+						array( '$ref' => '#/$defs/value_loop_field' ),
 						array( '$ref' => '#/$defs/value_literal' ),
 					),
 				),

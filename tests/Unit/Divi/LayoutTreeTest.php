@@ -679,4 +679,21 @@ JSON;
 			$this->fail( 'accepted in ' . var_export( $bad[1], true ) );
 		}
 	}
+
+	public function test_loop_field_helper() {
+		$tree = array( 'blocks' => array( array( 'text' => array( 'html' => array( '$loop_field' => 'title', 'before' => '<h3>', 'after' => '</h3>' ) ) ), array( 'image' => array( 'src' => array( '$loop_field' => 'image' ) ) ) ) );
+		$out  = LayoutTree::build( $tree, 'divi/column' );
+		$this->assertSame( D5::loop_field( 'title', array( 'before' => '<h3>', 'after' => '</h3>' ) ), $out['blocks'][0]->attrs['content']['innerContent']['desktop']['value'] );
+		$this->assertSame( D5::loop_field( 'image' ), $out['blocks'][1]->attrs['image']['innerContent']['desktop']['value']['src'] );
+		$this->assertSame( array(), $out['images'], 'a dynamic image is not a URL to import' );
+		foreach ( array( array( '$loop_field' => 'nope' ), array( '$loop_field' => 'title', 'words' => 3 ), array( '$loop_field' => 'title', 'foo' => 3 ), array( '$loop_field' => 5 ) ) as $bad ) {
+			try {
+				LayoutTree::resolve_value( $bad, 'x' );
+			} catch ( LayoutError $e ) {
+				$this->assertStringStartsWith( 'x.', $e->path() );
+				continue;
+			}
+			$this->fail( 'accepted ' . json_encode( $bad ) );
+		}
+	}
 }
