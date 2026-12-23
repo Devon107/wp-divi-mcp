@@ -26,6 +26,7 @@ final class LayoutEditor {
 		'move'      => array( 'ref', 'position', 'to' ),
 		'duplicate' => array( 'ref', 'position', 'to' ),
 		'remove'    => array( 'ref' ),
+		'set_loop'  => array( 'ref', 'loop' ),
 	);
 
 	const POSITIONS = array( 'before', 'after', 'first_child', 'last_child' );
@@ -38,6 +39,9 @@ final class LayoutEditor {
 
 	/** @var array[] Replacements: start, end, text, and the landing marks inside text. */
 	private $splices = array();
+
+	/** @var int Index of the operation being handled. */
+	private $current = 0;
 
 	/** @var array[] Operations of this call. */
 	private $operations = array();
@@ -110,6 +114,7 @@ final class LayoutEditor {
 	 */
 	private function each( array $operations, string $method ): void {
 		foreach ( $operations as $i => $op ) {
+			$this->current = $i;
 			try {
 				$this->{$method}( $op, $i );
 			} catch ( EditError $e ) {
@@ -159,10 +164,13 @@ final class LayoutEditor {
 			case 'duplicate':
 				$this->place( $op, $node, $i );
 				break;
+			case 'set_loop':
+				$this->set_loop( $op, $node, $i );
+				break;
 			case 'remove':
 				$this->check_whole( $node );
 				$this->splice( $node['start'], $node['end'], '' );
-				$this->warn_lost_targets( $node, $i );
+				$this->warn_lost( $this->ids( $node ), 'the removed block', $i );
 				break;
 			default:
 				$this->update( $op, $node, $i );
@@ -308,7 +316,8 @@ final class LayoutEditor {
 		$this->check_place( $node, $target['parent'], $same );
 		$text = substr( $this->index->content(), $node['start'], $node['end'] - $node['start'] );
 		if ( $copy ) {
-			$ids = array_unique( array_column( $this->ids( $node ), 'html' ) );
+			$text = Loops::remap_ids( $text, array( Loops::class, 'new_id' ) );
+			$ids  = array_unique( array_column( $this->ids( $node ), 'html' ) );
 			if ( $ids ) {
 				$this->warnings[] = 'operations[' . $i . ']: the copy repeats the HTML id(s) "' . implode( '", "', $ids ) . '"; give the copy other ids (module.advanced.htmlAttributes.desktop.value.id)';
 			}
@@ -333,6 +342,7 @@ final class LayoutEditor {
 			$marks[ $this->next_mark ] = $start;
 			$this->touched[]           = array(
 				'op'   => $op,
+				'i'    => $this->current,
 				'mark' => $this->next_mark++,
 			);
 		}
@@ -456,7 +466,7 @@ final class LayoutEditor {
 	 * Ids by which other blocks can refer to a block or to something inside it.
 	 *
 	 * @param array $node Block.
-	 * @return array[] Each {ref, html} or {ref, interaction}.
+	 * @return array[] Each {ref, html}, {ref, interaction} or {ref, loop}.
 	 */
 	private function ids( array $node ): array {
 		$out = array();
@@ -467,6 +477,7 @@ final class LayoutEditor {
 			foreach ( array(
 				'html'        => 'module.advanced.htmlAttributes.desktop.value.id',
 				'interaction' => 'module.decoration.interactionTarget',
+				'loop'        => Loops::PATH . '.loopId',
 			) as $kind => $path ) {
 				$id = AttrPath::get( $n['attrs'], $path );
 				if ( is_string( $id ) && '' !== $id ) {
@@ -481,14 +492,14 @@ final class LayoutEditor {
 	}
 
 	/**
-	 * Warn when blocks that stay refer to a block that goes.
+	 * Warn when blocks that stay point to something that goes.
 	 *
-	 * @param array $node Removed block.
-	 * @param int   $i    Index.
+	 * @param array[] $ids  What goes, as ids() returns it.
+	 * @param string  $what Words before the ref of the lost block.
+	 * @param int     $i    Index.
 	 * @return void
 	 */
-	private function warn_lost_targets( array $node, int $i ): void {
-		$ids = $this->ids( $node );
+	private function warn_lost( array $ids, string $what, int $i ): void {
 		if ( ! $ids ) {
 			return;
 		}
@@ -498,11 +509,15 @@ final class LayoutEditor {
 			}
 			$json = D5::encode_attrs( $n['attrs'] );
 			foreach ( $ids as $id ) {
-				$found = isset( $id['html'] )
-					? false !== strpos( $json, '#' . $id['html'] . '"' )
-					: false !== strpos( str_replace( '"interactionTarget":"' . $id['interaction'] . '"', '', $json ), $id['interaction'] );
+				if ( isset( $id['html'] ) ) {
+					$found = false !== strpos( $json, '#' . $id['html'] . '"' );
+				} elseif ( isset( $id['loop'] ) ) {
+					$found = AttrPath::get( $n['attrs'], Loops::TARGET_PATH ) === $id['loop'];
+				} else {
+					$found = false !== strpos( str_replace( '"interactionTarget":"' . $id['interaction'] . '"', '', $json ), $id['interaction'] );
+				}
 				if ( $found ) {
-					$this->warnings[] = 'operations[' . $i . ']: block ' . $n['ref'] . ' (' . $n['name'] . ', ref before this edit) still points to the removed block ' . $id['ref'] . ( isset( $id['html'] ) ? ' (#' . $id['html'] . ')' : ' (interaction)' );
+					$this->warnings[] = 'operations[' . $i . ']: block ' . $n['ref'] . ' (' . $n['name'] . ', ref before this edit) still points to ' . $what . ' ' . $id['ref'] . ( isset( $id['html'] ) ? ' (#' . $id['html'] . ')' : '' );
 				}
 			}
 		}
@@ -564,6 +579,44 @@ final class LayoutEditor {
 		$this->write_attrs( $node, $attrs );
 		$this->touched[] = array(
 			'op' => $op['op'],
+			'i'  => $i,
+			'at' => $node['start'],
+		);
+	}
+
+	/**
+	 * Turn a loop on, change it or turn it off.
+	 *
+	 * @param array $op   Operation; loop has stored keys (Loops::from_input()), or is null.
+	 * @param array $node Block.
+	 * @param int   $i    Index.
+	 * @return void
+	 * @throws EditError Any.
+	 */
+	private function set_loop( array $op, array $node, int $i ): void {
+		if ( ! array_key_exists( 'loop', $op ) || ( null !== $op['loop'] && ! is_array( $op['loop'] ) ) ) {
+			throw self::argument( 'set_loop needs loop: an object with the settings, or null to turn the loop off' );
+		}
+		$this->refuse_component( $node );
+		$attrs = self::copy( $node['attrs'] );
+		$loop  = AttrPath::get( $attrs, Loops::PATH );
+		$loop  = $loop instanceof \stdClass ? $loop : null;
+		if ( null !== $op['loop'] ) {
+			AttrPath::set( $attrs, Loops::PATH, Loops::merge( $loop, $op['loop'], array( Loops::class, 'new_id' ) ) );
+		} elseif ( ! Loops::is_on( $attrs ) ) {
+			$this->warnings[] = 'operations[' . $i . ']: block ' . $node['ref'] . ' has no loop to turn off';
+		} else {
+			Loops::refuse_other_kinds( $loop );
+			$id = $loop->loopId ?? null;
+			unset( $loop->enable, $loop->loopId );
+			if ( is_string( $id ) ) {
+				$this->warn_lost( array( array( 'ref' => $node['ref'], 'loop' => $id ) ), 'the loop that was turned off in', $i );
+			}
+		}
+		$this->write_attrs( $node, $attrs );
+		$this->touched[] = array(
+			'op' => $op['op'],
+			'i'  => $i,
 			'at' => $node['start'],
 		);
 	}
@@ -662,6 +715,7 @@ final class LayoutEditor {
 			$refs[ $node['start'] ] = $node;
 		}
 		$touched = array();
+		$landed  = array();
 		foreach ( $this->touched as $t ) {
 			if ( isset( $t['mark'] ) ) {
 				$at = $marks[ $t['mark'] ];
@@ -673,17 +727,91 @@ final class LayoutEditor {
 					}
 				}
 			}
+			if ( 'set_loop' === $t['op'] ) {
+				$this->warn_one_line( $index, $refs[ $at ], $t['i'] );
+			}
+			$landed[]  = array( $t['i'], $refs[ $at ]['ref'] );
 			$touched[] = array(
 				'op'   => $t['op'],
 				'ref'  => $refs[ $at ]['ref'],
 				'name' => $refs[ $at ]['name'],
 			);
 		}
+		$this->refuse_nested_loops( $index, $landed );
 		return array(
 			'content'  => $new,
 			'touched'  => $touched,
 			'warnings' => $this->warnings,
 		);
+	}
+
+	/**
+	 * Refuse the edit when it puts a loop inside another one. Nested loops the page already had
+	 * do not count.
+	 *
+	 * @param BlockIndex $index  Result.
+	 * @param array[]    $landed Touched blocks: [ operation index, ref in the result ].
+	 * @return void
+	 * @throws EditError unsupported_content.
+	 */
+	private function refuse_nested_loops( BlockIndex $index, array $landed ): void {
+		$pairs = self::nested_loops( $index );
+		if ( count( $pairs ) <= count( self::nested_loops( $this->index ) ) ) {
+			return;
+		}
+		foreach ( $landed as $block ) {
+			foreach ( $pairs as $pair ) {
+				if ( self::within( $pair[1], $block[1] ) || $pair[0] === $block[1] ) {
+					throw new EditError( "operations[{$block[0]}]: this would put a loop (block {$pair[1]} of the result) inside another loop (block {$pair[0]}). Divi does not support nested loops.", 'unsupported_content', array( 'operation' => $block[0] ) );
+				}
+			}
+		}
+		throw new EditError( 'This would put a loop inside another loop. Divi does not support nested loops.', 'unsupported_content' );
+	}
+
+	/**
+	 * @param BlockIndex $index Blocks.
+	 * @return array[] Each [ outer ref, inner ref ].
+	 */
+	private static function nested_loops( BlockIndex $index ): array {
+		$loops = array();
+		foreach ( $index->nodes() as $node ) {
+			if ( Loops::is_on( $node['attrs'] ) ) {
+				$loops[] = $node['ref'];
+			}
+		}
+		$pairs = array();
+		foreach ( $loops as $outer ) {
+			foreach ( $loops as $inner ) {
+				if ( $outer !== $inner && self::within( $inner, $outer ) ) {
+					$pairs[] = array( $outer, $inner );
+				}
+			}
+		}
+		return $pairs;
+	}
+
+	/**
+	 * Warn when all the copies of a looped block would share one line: its parent is a flex row
+	 * that does not wrap.
+	 *
+	 * @param BlockIndex $index Result.
+	 * @param array      $node  Looped block in the result.
+	 * @param int        $i     Operation index.
+	 * @return void
+	 */
+	private function warn_one_line( BlockIndex $index, array $node, int $i ): void {
+		if ( '' === $node['parent'] || ! Loops::is_on( $node['attrs'] ) ) {
+			return;
+		}
+		$path    = 'module.decoration.layout.desktop.value';
+		$parent  = $index->node( $node['parent'] );
+		$layout  = AttrPath::get( $parent['attrs'], $path );
+		$display = $layout->display ?? ( in_array( $parent['name'], array( 'divi/row', 'divi/row-inner' ), true ) ? 'flex' : 'block' );
+		if ( 'flex' !== $display || 0 === strpos( (string) ( $layout->flexWrap ?? '' ), 'wrap' ) || 0 === strpos( (string) ( $layout->flexDirection ?? '' ), 'column' ) ) {
+			return;
+		}
+		$this->warnings[] = 'operations[' . $i . ']: all the copies will share one line, because the parent block ' . $parent['ref'] . ' (ref after this edit) does not wrap. Set ' . $path . '.flexWrap to "wrap" on it.';
 	}
 
 	/**

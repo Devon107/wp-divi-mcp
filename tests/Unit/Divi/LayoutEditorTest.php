@@ -9,6 +9,7 @@ use WPDM\Divi\AttrPath;
 use WPDM\Divi\BlockIndex;
 use WPDM\Divi\EditError;
 use WPDM\Divi\LayoutEditor;
+use WPDM\Divi\Loops;
 use Yoast\PHPUnitPolyfills\TestCases\TestCase;
 
 require_once __DIR__ . '/InspectorTest.php';
@@ -365,5 +366,98 @@ class LayoutEditorTest extends TestCase {
 		$this->assertNull( $editor->parent_for( array( 'position' => 'after', 'ref' => '1' ) ) );
 		$this->assertSame( 'divi/section', $editor->parent_for( array( 'position' => 'last_child', 'ref' => '1' ) ) );
 		$this->assertSame( 'divi/column', $editor->parent_for( array( 'position' => 'before', 'ref' => '1.1.1.1' ) ) );
+	}
+
+	// ----- set_loop --------------------------------------------------------
+
+	private static function loop( string $ref, $loop ): array {
+		return array( 'op' => 'set_loop', 'ref' => $ref, 'loop' => $loop );
+	}
+
+	private static function loop_at( string $content, string $ref ) {
+		return AttrPath::get( BlockIndex::parse( $content )->node( $ref )['attrs'], Loops::PATH );
+	}
+
+	/** Column 2.1.1 of page() loops. */
+	private static function looped( string $id = 'loop-aaaaaaaaaa' ): string {
+		$i = strrpos( self::page(), '<!-- wp:divi/column -->' );
+		return substr_replace( self::page(), '<!-- wp:divi/column {"module":{"advanced":{"loop":{"desktop":{"value":{"enable":"on","loopId":"' . $id . '","postPerPage":"8"}}}}}} -->', $i, strlen( '<!-- wp:divi/column -->' ) );
+	}
+
+	private static function nav( string $id ): string {
+		return '<!-- wp:divi/post-nav {"module":{"advanced":{"targetLoop":{"desktop":{"value":"' . $id . '"}}}}} /-->';
+	}
+
+	public function test_set_loop_on_and_off() {
+		$out  = self::edit( self::page(), self::loop( '2.1.1', array( 'postPerPage' => '3' ) ) );
+		$loop = self::loop_at( $out['content'], '2.1.1' );
+		$this->assertSame( array( 'on', '3' ), array( $loop->enable, $loop->postPerPage ) );
+		$this->assertMatchesRegularExpression( '/\Aloop-[a-z0-9]{10}\z/', $loop->loopId );
+		$this->assertSame( array( array( 'op' => 'set_loop', 'ref' => '2.1.1', 'name' => 'divi/column' ) ), $out['touched'] );
+
+		$off = self::edit( self::looped(), self::loop( '2.1.1', null ) );
+		$this->assertSame( '{"postPerPage":"8"}', json_encode( self::loop_at( $off['content'], '2.1.1' ) ) );
+		$this->assertSame( array(), $off['warnings'] );
+
+		$none = self::edit( self::page(), self::loop( '2.1.1', null ) );
+		$this->assertSame( self::page(), $none['content'] );
+		$this->assertStringContainsString( 'no loop', $none['warnings'][0] );
+		$this->refuses( 'invalid_argument', self::page(), array( 'op' => 'set_loop', 'ref' => '2.1.1' ) );
+		$this->refuses( 'invalid_argument', self::page(), self::loop( '2.1.1', 'on' ) );
+	}
+
+	public function test_a_loop_inside_a_loop_is_refused() {
+		$page = self::looped();
+		$this->refuses( 'unsupported_content', $page, self::loop( '2.1', array() ) );
+		$this->refuses( 'unsupported_content', $page, self::loop( '2.1.1.1', array() ) );
+		$e = $this->refuses( 'unsupported_content', $page, self::loop( '1.1', array() ), self::loop( '1.1.1', array() ) );
+		$this->assertContains( $e->data()['operation'], array( 0, 1 ) );
+		$row = substr( $page, BlockIndex::parse( $page )->node( '2.1' )['start'], BlockIndex::parse( $page )->node( '2.1' )['end'] - BlockIndex::parse( $page )->node( '2.1' )['start'] );
+		$e   = $this->refuses( 'unsupported_content', self::edit( self::page(), self::loop( '1', array() ) )['content'], array( 'op' => 'update', 'ref' => '2', 'set' => array( 'a' => 1 ) ), self::insert( 'last_child', '1', $row ) );
+		$this->assertSame( 1, $e->data()['operation'] );
+		// Moving the loop from the inner to the outer block in one call.
+		$out = self::edit( $page, self::loop( '2.1.1', null ), self::loop( '2', array() ) );
+		$this->assertSame( 'on', self::loop_at( $out['content'], '2' )->enable );
+	}
+
+	public function test_nested_loops_the_page_already_had_do_not_block() {
+		$page = str_replace( '<!-- wp:divi/section {"s":2} -->', '<!-- wp:divi/section {"module":{"advanced":{"loop":{"desktop":{"value":{"enable":"on"}}}}}} -->', self::looped() );
+		$this->assertStringContainsString( '"postPerPage":"4"', self::edit( $page, self::loop( '2.1.1', array( 'postPerPage' => '4' ) ) )['content'] );
+	}
+
+	public function test_warns_when_the_copies_would_share_one_line() {
+		$path = 'module.decoration.layout.desktop.value.flexWrap';
+		$loop = self::loop( '2.1.1', array() );
+		$out  = self::edit( self::page(), $loop );
+		$this->assertCount( 1, $out['warnings'] );
+		$this->assertStringContainsString( '2.1 ', $out['warnings'][0] );
+		$this->assertStringContainsString( $path, $out['warnings'][0] );
+		$layout = static function ( array $value ) {
+			return array( 'op' => 'update', 'ref' => '2.1', 'set' => array( 'module.decoration.layout.desktop.value' => $value ) );
+		};
+		foreach ( array( array( 'flexWrap' => 'wrap' ), array( 'display' => 'grid' ), array( 'display' => 'block' ), array( 'flexDirection' => 'column' ) ) as $value ) {
+			$this->assertSame( array(), self::edit( self::page(), $loop, $layout( $value ) )['warnings'], json_encode( $value ) );
+		}
+		// A section is a block container unless it says flex.
+		$this->assertSame( array(), self::edit( self::page(), self::loop( '2.1', array() ) )['warnings'] );
+		$this->assertCount( 1, self::edit( self::page(), self::loop( '2.1', array() ), array( 'op' => 'update', 'ref' => '2', 'set' => array( 'module.decoration.layout.desktop.value.display' => 'flex' ) ) )['warnings'] );
+	}
+
+	public function test_a_copied_loop_gets_its_own_id() {
+		$out    = self::edit( self::looped(), array( 'op' => 'duplicate', 'ref' => '2' ) );
+		$first  = self::loop_at( $out['content'], '2.1.1' );
+		$second = self::loop_at( $out['content'], '3.1.1' );
+		$this->assertSame( 'loop-aaaaaaaaaa', $first->loopId );
+		$this->assertNotSame( $first->loopId, $second->loopId );
+	}
+
+	public function test_loop_targets() {
+		$page = str_replace( self::text( 'a' ), self::nav( 'loop-aaaaaaaaaa' ) . self::nav( 'loop-gone000000' ), self::looped() );
+		foreach ( array( self::loop( '2.1.1', null ), array( 'op' => 'remove', 'ref' => '2' ) ) as $operation ) {
+			$warnings = self::edit( $page, $operation )['warnings'];
+			$this->assertCount( 1, $warnings );
+			$this->assertStringContainsString( '1.1.1.1 ', $warnings[0] );
+		}
+		$this->assertSame( array(), self::edit( $page, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1 ) ) )['warnings'] );
 	}
 }
