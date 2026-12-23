@@ -35,6 +35,7 @@ final class Registrar {
 			new BuildLayout(),
 			new ValidateLayout(),
 			new ApplyLayout(),
+			new EditLayout(),
 			new CreatePage(),
 			new ExportPage(),
 			new InspectPage(),

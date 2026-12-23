@@ -272,7 +272,7 @@ final class LayoutInput {
 	 * @return void
 	 * @throws ToolError too_large.
 	 */
-	private static function check_size( string $content ): void {
+	public static function check_size( string $content ): void {
 		if ( strlen( $content ) > self::MAX_BYTES ) {
 			throw new ToolError( 'The markup is larger than 8 MB (' . strlen( $content ) . ' bytes).', 'too_large', array( 'bytes' => strlen( $content ) ) );
 		}

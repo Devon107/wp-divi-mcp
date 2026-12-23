@@ -27,6 +27,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		'divi_build_layout',
 		'divi_validate_layout',
 		'divi_apply_layout',
+		'divi_edit_layout',
 		'divi_create_page',
 		'divi_export_page',
 		'divi_inspect_page',
@@ -192,7 +193,7 @@ class DiviToolsTest extends WP_UnitTestCase {
 		$this->assertSame( $expected, $names );
 
 		$read_only   = array( 'divi_status', 'divi_get_globals', 'divi_build_layout', 'divi_validate_layout', 'divi_export_page', 'divi_inspect_page', 'divi_list_backups', 'divi_find_icon', 'divi_get_reference', 'divi_list_theme_builder_templates' );
-		$destructive = array( 'divi_apply_layout', 'divi_restore_backup', 'divi_merge_globals', 'divi_set_page_css', 'divi_delete_theme_builder_template', 'divi_set_theme_builder_layout' );
+		$destructive = array( 'divi_apply_layout', 'divi_edit_layout', 'divi_restore_backup', 'divi_merge_globals', 'divi_set_page_css', 'divi_delete_theme_builder_template', 'divi_set_theme_builder_layout' );
 		foreach ( $tools as $name => $tool ) {
 			$this->assertSame( in_array( $name, $read_only, true ), $tool->read_only(), $name . ' read_only' );
 			$this->assertSame( in_array( $name, $destructive, true ), $tool->destructive(), $name . ' destructive' );
