@@ -217,6 +217,18 @@ class LayoutTree {
 	}
 
 	/**
+	 * Resolve the value helpers ({"$color_var": ...}, ...) of a value outside a tree.
+	 *
+	 * @param mixed  $value Value, decoded in either mode.
+	 * @param string $path  Path for error messages.
+	 * @return mixed
+	 * @throws LayoutError On a wrong helper call.
+	 */
+	public static function resolve_value( $value, string $path ) {
+		return ( new self() )->resolve( self::normalize( $value ), $path );
+	}
+
+	/**
 	 * The layout JSON Schema (draft 2020-12), loaded once.
 	 *
 	 * @return array
