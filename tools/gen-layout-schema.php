@@ -736,11 +736,34 @@ if ( ! function_exists( 'wpdm_layout_schema_json' ) ) {
 			array(
 				'node'     => array(
 					'description' => 'A node: a helper {"<helper>": {...args}}, a pattern {"pattern": "<name>", "args": {...}} or a raw block {"block": "divi/<name>", ...}.',
-					'anyOf'       => array_merge( $helper_refs, array( array( '$ref' => '#/$defs/pattern' ), array( '$ref' => '#/$defs/block' ) ) ),
+					'anyOf'       => array_merge( $helper_refs, array( array( '$ref' => '#/$defs/component' ), array( '$ref' => '#/$defs/pattern' ), array( '$ref' => '#/$defs/block' ) ) ),
 				),
 				'pattern'  => array(
 					'description' => 'Composition pattern (Patterns::<name>): cards and text pieces built from column/group/text/icon/image/link. Args are the parameter names.',
 					'anyOf'       => $pattern_refs,
+				),
+				'component' => array(
+					'description'          => 'Shows a component of the site (a global section, row or module that many pages share). It goes where its main block would go.',
+					'type'                 => 'object',
+					'required'             => array( 'component' ),
+					'additionalProperties' => false,
+					'properties'           => array(
+						'component' => array(
+							'type'                 => 'object',
+							'required'             => array( 'id' ),
+							'additionalProperties' => false,
+							'properties'           => array(
+								'id'  => array(
+									'type'        => 'integer',
+									'description' => 'Id from divi_list_components.',
+								),
+								'set' => array(
+									'type'        => 'object',
+									'description' => '{attribute path: value} only for this page, in the own fields that the component allows (divi_list_components with its id).',
+								),
+							),
+						),
+					),
 				),
 				'block'    => array(
 					'description'          => 'Escape hatch: any Divi 5 block. children absent = self-closing block; [] = empty container.',

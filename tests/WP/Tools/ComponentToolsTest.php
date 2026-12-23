@@ -110,4 +110,65 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$GLOBALS['et_pb_role_settings'] = array( 'editor' => array( 'divi_library' => 'off' ) );
 		$this->refuses( 'forbidden', 'divi_list_components', array(), $editor );
 	}
+
+	// ----- components in layouts -------------------------------------------
+
+	private static function tree( array $module ): array {
+		return array( 'blocks' => array( array( 'section' => array( 'children' => array( array( 'row' => array( 'children' => array( array( 'column' => array( 'children' => array( $module ) ) ) ) ) ) ) ) ) ) );
+	}
+
+	/** What visitors get. */
+	private static function render( string $content ): string {
+		return do_blocks( $content );
+	}
+
+	public function test_create_a_page_with_components() {
+		$text = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$args = array( 'title' => 'P', 'layout' => self::tree( array( 'component' => array( 'id' => $text, 'set' => array( self::TEXT => 'Mine' ) ) ) ) );
+		$out  = $this->ok( 'divi_create_page', $args );
+		$this->assertSame( array(), preg_grep( '/component|global-layout/', $out['warnings'] ) );
+		$html = self::render( get_post( $out['post_id'] )->post_content );
+		$this->assertStringContainsString( 'Mine', $html );
+		$this->assertStringNotContainsString( 'Base', $html );
+
+		$args['layout'] = self::tree( array( 'component' => array( 'id' => $text ) ) );
+		$out            = $this->ok( 'divi_create_page', $args );
+		$this->assertStringContainsString( 'Base', self::render( get_post( $out['post_id'] )->post_content ) );
+	}
+
+	public function test_other_tools_accept_component_nodes() {
+		$section = ComponentsTest::component( '<!-- wp:divi/section {"builderVersion":"' . ET_BUILDER_VERSION . '"} --><!-- /wp:divi/section -->', 'section' );
+		$layout  = array( 'blocks' => array( array( 'component' => array( 'id' => $section ) ) ) );
+		$this->assertTrue( $this->ok( 'divi_validate_layout', array( 'layout' => $layout ) )['ok'] );
+		$page = ComponentsTest::page( '', array( 'post_status' => 'draft' ) );
+		$this->ok( 'divi_apply_layout', array( 'post_id' => $page, 'layout' => $layout ) );
+		$this->assertStringContainsString( '"globalModule":"' . $section . '"', get_post( $page )->post_content );
+	}
+
+	public function test_components_that_cannot_be_used() {
+		$draft = ComponentsTest::component( ComponentsTest::text( 'x' ), 'module', 'D', array( 'post_status' => 'draft' ) );
+		$trash = ComponentsTest::component( ComponentsTest::text( 'x' ) );
+		wp_trash_post( $trash );
+		foreach ( array( $draft, $trash, 99999999 ) as $id ) {
+			$this->refuses( 'unknown_component', 'divi_create_page', array( 'title' => 'P', 'layout' => self::tree( array( 'component' => array( 'id' => $id ) ) ) ) );
+		}
+		$warnings = implode( ' ', $this->ok( 'divi_validate_layout', array( 'markup' => ComponentsTest::ref( $draft ) ) )['report']['warnings'] );
+		$this->assertStringContainsString( "component $draft is missing or not published", $warnings );
+	}
+
+	public function test_language_of_a_component() {
+		if ( ! function_exists( 'pll_set_post_language' ) ) {
+			$this->markTestSkipped( 'Needs WPDM_TEST_POLYLANG=1.' );
+		}
+		foreach ( array( 'en' => 'English', 'es' => 'Español' ) as $slug => $name ) {
+			PLL()->model->add_language( array( 'name' => $name, 'slug' => $slug, 'locale' => 'en' === $slug ? 'en_US' : 'es_ES', 'rtl' => 0, 'term_group' => 0 ) );
+		}
+		$text = ComponentsTest::component( ComponentsTest::text( 'Hola' ) );
+		$page = ComponentsTest::page( '', array( 'post_status' => 'draft' ) );
+		pll_set_post_language( $text, 'es' );
+		pll_set_post_language( $page, 'en' );
+		$this->assertSame( 'es', $this->ok( 'divi_list_components', array( 'id' => $text ) )['components'][0]['language'] );
+		$out = $this->ok( 'divi_apply_layout', array( 'post_id' => $page, 'layout' => self::tree( array( 'component' => array( 'id' => $text ) ) ) ) );
+		$this->assertCount( 1, preg_grep( '/is in es and the page is in en/', $out['warnings'] ) );
+	}
 }

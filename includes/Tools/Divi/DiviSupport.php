@@ -8,6 +8,7 @@
 namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\Backups;
+use WPDM\Divi\Components;
 use WPDM\Divi\DiviRest;
 use WPDM\Divi\Globals;
 use WPDM\Divi\LayoutInput;
@@ -257,6 +258,9 @@ final class DiviSupport {
 		$report   = $resolved['report'];
 
 		self::check_published( $post, (bool) $opts['confirm_published'] );
+		foreach ( Components::language_warnings( $post->ID, $content ) as $warning ) {
+			$report->warn( $warning );
+		}
 
 		$plan = self::plan_assets( $envelope, $resolved['images'], $opts, $ctx );
 		$css  = LayoutInput::page_css( $envelope );

@@ -278,6 +278,27 @@ final class Components {
 	}
 
 	/**
+	 * Components in another language than the page that will show them.
+	 *
+	 * @param int    $post_id Page.
+	 * @param string $content New content.
+	 * @param string $before  Old content: what was there already gives no warning.
+	 * @return string[]
+	 */
+	public static function language_warnings( int $post_id, string $content, string $before = '' ): array {
+		$out = array();
+		$ids = array_diff( array_unique( array_column( self::references( $content ), 'id' ) ), array_column( self::references( $before ), 'id' ) );
+		$own = $ids ? self::language( $post_id ) : null;
+		foreach ( null === $own ? array() : $ids as $id ) {
+			$language = self::language( $id );
+			if ( null !== $language && $language !== $own ) {
+				$out[] = 'component ' . $id . ' is in ' . $language . ' and the page is in ' . $own;
+			}
+		}
+		return $out;
+	}
+
+	/**
 	 * Refuse users who may not use the Divi Library.
 	 *
 	 * @return void

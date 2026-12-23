@@ -38,7 +38,7 @@ final class Validator {
 
 	const STATES = array( 'value', 'hover', 'sticky' );
 
-	const META_KEYS = array( 'builderVersion', 'modulePreset', 'groupPreset', 'css', 'locked', 'globalParent', 'globalModule', 'blockName', 'localAttrs', 'uniqueId' );
+	const META_KEYS = array( 'builderVersion', 'modulePreset', 'groupPreset', 'css', 'locked', 'globalParent', 'globalModule', 'blockName', 'localAttrs', 'localAttrOverridePaths', 'localAttrsMap', 'syncNodeId', 'uniqueId' );
 
 	const CUSTOMIZER_COLORS = array( 'gcid-primary-color', 'gcid-secondary-color', 'gcid-heading-color', 'gcid-body-color', 'gcid-link-color' );
 
@@ -106,6 +106,13 @@ final class Validator {
 	private $site_variables = array();
 
 	/**
+	 * Says whether the target site has a published component; null when it is not known.
+	 *
+	 * @var callable|null
+	 */
+	private $site_components;
+
+	/**
 	 * @param array|null $catalog           Catalog document (module-catalog.json shape); null = Catalog::load().
 	 * @param bool       $strict_tree_hints Flag unprefixed value helpers in icon values.
 	 */
@@ -132,7 +139,7 @@ final class Validator {
 	 * @param array|\stdClass|mixed $doc               Decoded export: json_decode() objects or assoc arrays.
 	 * @param array|null            $catalog           Catalog document; null = Catalog::load().
 	 * @param bool                  $strict_tree_hints Flag unprefixed LayoutTree helpers in icon values.
-	 * @param array                 $site_globals      Ids the target site already has: {colors: [], variables: []}.
+	 * @param array                 $site_globals      Ids the target site already has: {colors: [], variables: [], components: fn( int $id ): bool}.
 	 * @return Report Report with counts = block name => count.
 	 */
 	public static function validate_doc( $doc, ?array $catalog = null, bool $strict_tree_hints = false, array $site_globals = array() ): Report {
@@ -149,7 +156,7 @@ final class Validator {
 	 * @param string     $content           Block markup.
 	 * @param array|null $catalog           Catalog document; null = Catalog::load().
 	 * @param bool       $strict_tree_hints Flag unprefixed LayoutTree helpers in icon values.
-	 * @param array      $site_globals      Ids the target site already has: {colors: [], variables: []}.
+	 * @param array      $site_globals      Ids the target site already has: {colors: [], variables: [], components: fn( int $id ): bool}.
 	 * @return Report
 	 */
 	public static function validate_content( string $content, ?array $catalog = null, bool $strict_tree_hints = false, array $site_globals = array() ): Report {
@@ -167,6 +174,7 @@ final class Validator {
 	 * @return void
 	 */
 	private function site_globals( array $site_globals ): void {
+		$this->site_components = $site_globals['components'] ?? null;
 		foreach ( (array) ( $site_globals['colors'] ?? array() ) as $id ) {
 			$this->site_colors[ (string) $id ] = true;
 		}
@@ -475,7 +483,12 @@ final class Validator {
 				$rep->err( "{$where}: sections must be top-level (parent is {$parent})" );
 			}
 		} elseif ( 'divi/global-layout' === $name ) {
-			$rep->warn( "{$where}: global-layout points to a Divi Library item on the source site; it will not exist on another site" );
+			$id = isset( $attrs['globalModule'] ) && is_scalar( $attrs['globalModule'] ) ? (int) $attrs['globalModule'] : 0;
+			if ( null === $this->site_components ) {
+				$rep->warn( "{$where}: global-layout points to a Divi Library item on the source site; it will not exist on another site" );
+			} elseif ( ! ( $this->site_components )( $id ) ) {
+				$rep->warn( "{$where}: component {$id} is missing or not published on this site, so nothing will be shown there" );
+			}
 		} elseif ( 'divi/row' === $name || 'divi/row-inner' === $name ) {
 			if ( ! in_array( $parent, array( 'divi/section', 'divi/column', 'divi/column-inner', 'divi/global-layout', 'divi/group' ), true ) ) {
 				$rep->err( "{$where}: rows go inside a section (or a column for nested rows), not " . Py::str( $parent ) );

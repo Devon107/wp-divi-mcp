@@ -189,9 +189,11 @@ final class LayoutInput {
 			$tree['builder_version'] = Env::divi_version();
 		}
 		try {
-			return LayoutTree::build( $tree, $parent, Presets::lookup() );
+			return LayoutTree::build( $tree, $parent, Presets::lookup(), Components::lookup() );
 		} catch ( LayoutError $e ) {
-			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => $e->path() ) );
+			$cause = $e->getPrevious();
+			$code  = $cause instanceof EditError && 'unknown_component' === $cause->error_code() ? 'unknown_component' : 'invalid_layout';
+			throw new ToolError( $e->getMessage(), $code, array( 'path' => $e->path() ) );
 		} catch ( \InvalidArgumentException $e ) {
 			throw new ToolError( $e->getMessage(), 'invalid_layout', array( 'path' => '' ) );
 		}
@@ -240,9 +242,10 @@ final class LayoutInput {
 	}
 
 	/**
-	 * Global color and variable ids the site already has (empty without Divi).
+	 * Global color and variable ids the site already has (empty without Divi), and a check for
+	 * its components.
 	 *
-	 * @return array{colors: string[], variables: string[]}
+	 * @return array{colors: string[], variables: string[], components?: callable}
 	 */
 	public static function site_globals(): array {
 		$out = array(
@@ -252,6 +255,10 @@ final class LayoutInput {
 		if ( ! Env::divi_active() ) {
 			return $out;
 		}
+		$out['components'] = static function ( int $id ): bool {
+			$found = Components::find( $id );
+			return $found && 'publish' === $found['status'];
+		};
 		$globals          = Globals::read();
 		$out['colors']    = array_map( 'strval', array_keys( (array) $globals['colors'] ) );
 		foreach ( (array) $globals['variables'] as $items ) {
