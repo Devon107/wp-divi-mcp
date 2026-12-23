@@ -554,20 +554,7 @@ final class LayoutEditor {
 			throw self::argument( 'update needs set {path: value} and/or unset [paths]' );
 		}
 		$this->refuse_component( $node );
-		foreach ( $unset as $path ) {
-			if ( ! is_string( $path ) ) {
-				throw self::argument( 'unset must be a list of attribute paths' );
-			}
-		}
-		$paths = array_merge( array_map( 'strval', array_keys( $set ) ), array_values( $unset ) );
-		sort( $paths, SORT_STRING );
-		foreach ( $paths as $a => $path ) {
-			foreach ( array_slice( $paths, $a + 1 ) as $other ) {
-				if ( 0 === strpos( $other . '.', $path . '.' ) ) {
-					throw self::argument( 'paths overlap: "' . $path . '" and "' . $other . '"; a value replaces everything under its path' );
-				}
-			}
-		}
+		AttrPath::check_list( $set, $unset );
 		$attrs = self::copy( $node['attrs'] );
 		foreach ( $set as $path => $value ) {
 			try {
@@ -584,14 +571,7 @@ final class LayoutEditor {
 			}
 			AttrPath::set( $attrs, (string) $path, $value );
 		}
-		// Last list items first, so every number means the item in the inspected list.
-		usort(
-			$unset,
-			static function ( $a, $b ) {
-				return strnatcmp( $b, $a );
-			}
-		);
-		foreach ( $unset as $path ) {
+		foreach ( AttrPath::last_first( $unset ) as $path ) {
 			if ( ! AttrPath::unset( $attrs, $path ) ) {
 				$this->warnings[] = 'operations[' . $i . ']: ' . $node['ref'] . ' has no ' . $path . ' to unset';
 			}

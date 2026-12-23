@@ -9,6 +9,7 @@ namespace WPDM\Tools\Divi;
 
 use WPDM\Divi\Backups;
 use WPDM\Divi\Globals;
+use WPDM\Divi\Presets;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
 use WPDM\Mcp\ToolError;
@@ -26,7 +27,7 @@ final class RestoreBackup extends Tool {
 	}
 
 	public function description(): string {
-		return 'Restore a backup from divi_list_backups. Page content: the current content is backed up first (backup_id), then the stored content and page CSS are written back; published, scheduled or private pages need confirm_published=true. Globals: the site\'s global colors/variables are replaced by the snapshot (also after a backup): colors added after the snapshot are removed, while variables added since are archived (Divi never deletes them). Theme Builder: the stored header/footer is written back into the same template (after a backup of the current one); the Default Website Template needs confirm_default_template=true, any other enabled and assigned template confirm_live_template=true. A layout that did not exist before, or a deleted template, cannot be restored this way.';
+		return 'Restore a backup from divi_list_backups. Page content: the current content is backed up first (backup_id), then the stored content and page CSS are written back; published, scheduled or private pages need confirm_published=true. Globals: the site\'s global colors/variables are replaced by the snapshot (also after a backup): colors added after the snapshot are removed, while variables added since are archived (Divi never deletes them). Presets: the presets and defaults in the backup are put back and presets created later stay; confirm_in_use=true is needed when that changes a preset in use. Theme Builder: the stored header/footer is written back into the same template (after a backup of the current one); the Default Website Template needs confirm_default_template=true, any other enabled and assigned template confirm_live_template=true. A layout that did not exist before, or a deleted template, cannot be restored this way.';
 	}
 
 	public function input_schema(): array {
@@ -40,6 +41,7 @@ final class RestoreBackup extends Tool {
 				'confirm_published'        => DiviSupport::confirm_property(),
 				'confirm_default_template' => ThemeBuilderSupport::confirm_property(),
 				'confirm_live_template'    => ThemeBuilderSupport::confirm_live_property(),
+				'confirm_in_use'           => SavePreset::confirm_property(),
 			),
 			array( 'backup_id' )
 		);
@@ -76,6 +78,15 @@ final class RestoreBackup extends Tool {
 						'restored_from' => $backup['id'],
 					),
 					Globals::restore( $snapshot, $label )
+				);
+			case 'presets':
+				return array_merge(
+					array(
+						'ok'            => true,
+						'kind'          => 'presets',
+						'restored_from' => $backup['id'],
+					),
+					Presets::restore( (array) json_decode( $backup['content'], true ), ! empty( $args['confirm_in_use'] ), $label )
 				);
 			case 'theme_builder':
 				return self::restore_theme_builder( $backup, $args, $ctx );

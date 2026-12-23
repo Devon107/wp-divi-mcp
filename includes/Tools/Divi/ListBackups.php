@@ -27,7 +27,7 @@ final class ListBackups extends Tool {
 	}
 
 	public function description(): string {
-		return 'List the backups taken before Divi changes (page content, globals, Theme Builder), newest first, without their content: id, kind, source_id (post id; 0 for globals), connection, created, bytes. Only backups you may restore are listed. Restore one with divi_restore_backup.';
+		return 'List the backups taken before Divi changes (page content, globals, presets, Theme Builder), newest first, without their content: id, kind, source_id (post id; 0 for globals and presets), connection, created, bytes. Only backups you may restore are listed. Restore one with divi_restore_backup.';
 	}
 
 	public function input_schema(): array {
@@ -36,7 +36,7 @@ final class ListBackups extends Tool {
 				'post_id' => array(
 					'type'        => 'integer',
 					'minimum'     => 0,
-					'description' => 'Only backups of this post (0 = site-wide: globals).',
+					'description' => 'Only backups of this post (0 = site-wide: globals, presets).',
 				),
 				'kind'    => array(
 					'type'        => 'string',
@@ -81,8 +81,8 @@ final class ListBackups extends Tool {
 
 	/**
 	 * Whether the current user may see and restore a backup: page content
-	 * needs edit_post on its source; globals and Theme Builder need
-	 * edit_theme_options.
+	 * needs edit_post on its source; globals, presets and Theme Builder
+	 * need edit_theme_options.
 	 *
 	 * @param array $backup Backups::list()/get() entry.
 	 * @return bool
