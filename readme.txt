@@ -25,6 +25,20 @@ Connection URLs contain a secret token. Treat them like passwords, revoke them w
 
 == Changelog ==
 
+= 0.6.1 =
+* New: in a translation, global modules inside other global modules are translated too, dynamic values inside a text are protected, and attributes such as class or src cannot change.
+* New: `i18n_status` warns when the Theme Builder footer cannot be read, and when Polylang and WPML are both active. `i18n_extract` and `i18n_create_translation` warn about tags, such as an iframe, that your account cannot save.
+* New: `not_shown` in the translation tools lists the languages of translations that you may not read.
+* New: `divi_list_presets` shows the priority of a preset when it is not the usual one.
+* Changed: adding or detaching a component needs access to the Divi Library in Divi's role editor.
+* Changed: `dry_run` of `divi_save_preset` works on a preset in use without `confirm_in_use`, and warns about it.
+* Fixed: the eyebrow of a centered or right-aligned `section_header` stayed on the left.
+* Fixed: in `divi_edit_layout`, `{}` inside `set` was stored as `[]`, a list was accepted as `set`, and `first_child` and `last_child` reversed the order of blocks in an empty container.
+* Fixed: changing a preset could delete data in it that is not style.
+* Fixed: a component stayed in the library when another plugin failed while it was created.
+* Fixed: with WPML, a new translation could not take the place of one in the trash. Tested only with a stand-in for WPML.
+* Fixed: a post whose creation failed could stay published on a site without a trash.
+
 = 0.6.0 =
 * New: Divi components (global sections, rows and modules). `divi_list_components` lists them, where each one is used and which fields a page may change; `divi_create_component` turns a section, row or module of a page into one, and the page looks the same.
 * New: `component` in a layout tree shows a component of the site, in every tool that takes a layout.

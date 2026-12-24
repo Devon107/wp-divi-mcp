@@ -146,6 +146,20 @@ final class Wpml extends Languages {
 		if ( ! $trid ) {
 			throw new \InvalidArgumentException( sprintf( 'Source post %d is not in a WPML translation group; set its language first.', $source_id ) );
 		}
+		// guard_link() only lets a trashed post keep the place: move it to a group of its own.
+		$existing = $this->translations( $source_id )[ $code ] ?? null;
+		if ( null !== $existing && $existing !== $translation_id ) {
+			do_action(
+				'wpml_set_element_language_details',
+				array(
+					'element_id'           => $existing,
+					'element_type'         => $source_type,
+					'trid'                 => false,
+					'language_code'        => $code,
+					'source_language_code' => null,
+				)
+			);
+		}
 		do_action(
 			'wpml_set_element_language_details',
 			array(

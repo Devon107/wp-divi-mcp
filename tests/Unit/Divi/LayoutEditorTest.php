@@ -63,6 +63,15 @@ class LayoutEditorTest extends TestCase {
 		$this->assertSame( '<!-- wp:divi/section {"o":{},"l":[],"i":1,"f":1.5,"w":2.0,"t":true,"n":null,"x":"b"} /-->', $out['content'] );
 	}
 
+	public function test_an_empty_value_keeps_the_kind_of_the_one_it_replaces() {
+		$page = '<!-- wp:divi/section {"o":{"a":1},"l":[1],"d":{"o":{"a":1},"l":[1],"k":1}} /-->';
+		$out  = self::edit( $page, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'o' => array(), 'l' => array(), 'd' => array( 'o' => array(), 'l' => array() ) ) ) );
+		$this->assertSame( '<!-- wp:divi/section {"o":{},"l":[],"d":{"o":{},"l":[]}} /-->', $out['content'] );
+		// An empty object that arrives as one stays one, also where there was nothing.
+		$out = self::edit( $page, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'n' => new stdClass(), 'm' => array() ) ) );
+		$this->assertStringContainsString( '"n":{},"m":[]', $out['content'] );
+	}
+
 	public function test_update_resolves_value_helpers() {
 		$out   = self::edit( InspectorTest::PAGE, array( 'op' => 'update', 'ref' => '1', 'set' => array( 'module.decoration.background.desktop.value.color' => array( '$color_var' => 'gcid-brand' ) ) ) );
 		$value = AttrPath::get( BlockIndex::parse( $out['content'] )->node( '1' )['attrs'], 'module.decoration.background.desktop.value.color' );
@@ -106,6 +115,7 @@ class LayoutEditorTest extends TestCase {
 			'no ref'           => array( array( array( 'op' => 'update', 'set' => array( 'a' => 1 ) ) ), 'operations[0].ref' ),
 			'nothing to do'    => array( array( array( 'op' => 'update', 'ref' => '1' ) ), 'set' ),
 			'overlapping'      => array( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a.b' => 1 ), 'unset' => array( 'a' ) ) ), 'a.b' ),
+			'set as a list'    => array( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' ) ) ), 'set must be an object' ),
 			'overlapping sets' => array( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a' => 1, 'a.b' => 1 ) ) ), 'a.b' ),
 			'bad path'         => array( array( array( 'op' => 'update', 'ref' => '1', 'set' => array( 'a..b' => 1 ) ) ), 'a..b' ),
 		);
@@ -210,6 +220,18 @@ class LayoutEditorTest extends TestCase {
 		$this->assertSame( array( '1.1.2.2', '1.1.2.1', '1.1.2', '1.1.2.3' ), array_column( $out['touched'], 'ref' ) );
 	}
 
+	public function test_first_and_last_child_of_an_empty_container_keep_their_place() {
+		$page = str_replace( '<!-- wp:divi/column /-->', '<!-- wp:divi/column --><!-- /wp:divi/column -->', self::page() );
+		$out  = self::edit(
+			$page,
+			self::insert( 'last_child', '1.1.2', self::text( 'x' ) ),
+			self::insert( 'first_child', '1.1.2', self::text( 'y' ) ),
+			self::insert( 'last_child', '1.1.2', self::text( 'z' ) )
+		);
+		$this->assertSame( '1.1.1.1=a 1.1.1.2=b 1.1.2.1=y 1.1.2.2=x 1.1.2.3=z 2.1.1.1=c', self::map( $out['content'] ) );
+		$this->assertSame( array( '1.1.2.2', '1.1.2.1', '1.1.2.3' ), array_column( $out['touched'], 'ref' ) );
+	}
+
 	public function test_inserts_at_the_same_point_keep_call_order() {
 		$out = self::edit( self::page(), self::insert( 'after', '1.1.1.1', self::text( 'x' ) . self::text( 'y' ) ), self::insert( 'after', '1.1.1.1', self::text( 'z' ) ) );
 		$this->assertSame( '1.1.1.1=a 1.1.1.2=x 1.1.1.3=y 1.1.1.4=z 1.1.1.5=b 2.1.1.1=c', self::map( $out['content'] ) );
@@ -312,8 +334,9 @@ class LayoutEditorTest extends TestCase {
 		$column = '<!-- wp:divi/column /-->';
 		return array(
 			'row in a column'      => array( self::insert( 'last_child', '1.1.1', $row ), 'inside a section' ),
-			'module in a row'      => array( self::insert( 'last_child', '1.1', self::text( 'x' ) ), 'new row' ),
-			'module between cols'  => array( self::insert( 'after', '1.1.1', self::text( 'x' ) ), 'new row' ),
+			'module in a row'      => array( self::insert( 'last_child', '1.1', self::text( 'x' ) ), 'text cannot go directly in a row; put it in one of its columns (1.1.1, 1.1.2)' ),
+			'module between cols'  => array( self::insert( 'after', '1.1.1', self::text( 'x' ) ), 'put it in one of its columns' ),
+			'module moved to row'  => array( array( 'op' => 'move', 'ref' => '2.1.1.1', 'position' => 'last_child', 'to' => '1.1' ), 'put it in one of its columns' ),
 			'section in a section' => array( self::insert( 'last_child', '1', self::NEW_SECTION ), 'top level' ),
 			'module at the top'    => array( self::insert( 'after', '1', self::text( 'x' ) ), 'sections' ),
 			'module in a section'  => array( self::insert( 'last_child', '1', self::text( 'x' ) ), 'column' ),
@@ -365,6 +388,26 @@ class LayoutEditorTest extends TestCase {
 		$this->assertStringContainsString( '2.1.1.1', implode( ' ', $gone ) );
 		$this->assertSame( array(), self::edit( $page, array( 'op' => 'remove', 'ref' => '1.1.1.2' ) )['warnings'] );
 		$this->assertSame( array(), self::edit( $page, array( 'op' => 'move', 'ref' => '1.1.1.1', 'position' => 'last_child', 'to' => '2.1.1' ) )['warnings'] );
+	}
+
+	/** @dataProvider links_to_an_id */
+	public function test_warns_about_links_inside_text( string $html, bool $warns ) {
+		$target = '<!-- wp:divi/text {"module":{"advanced":{"htmlAttributes":{"desktop":{"value":{"id":"faq"}}}}}} /-->';
+		$link   = '<!-- wp:divi/text ' . \WPDM\Divi\D5::encode_attrs( array( 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => $html ) ) ) ) ) . ' /-->';
+		$this->assertCount( $warns ? 1 : 0, self::edit( self::page( $target, $link ), array( 'op' => 'remove', 'ref' => '1.1.1.1' ) )['warnings'] );
+	}
+
+	public static function links_to_an_id(): array {
+		return array(
+			'double quotes' => array( '<p><a href="#faq">x</a></p>', true ),
+			'single quotes' => array( "<p><a href='#faq'>x</a></p>", true ),
+			'no quotes'     => array( '<p><a href=#faq>x</a></p>', true ),
+			'with a page'   => array( '<p><a class="b" href="/help/#faq">x</a></p>', true ),
+			'plain value'   => array( '/help/#faq', true ),
+			'longer id'     => array( '<p><a href="#faq-2">x</a></p>', false ),
+			'accented id'   => array( '<p><a href="#faqñ">x</a></p>', false ),
+			'only text'     => array( '<p>Use #faq on social media</p>', false ),
+		);
 	}
 
 	public function test_duplicate_gives_interactions_their_own_ids() {
@@ -614,6 +657,18 @@ class LayoutEditorTest extends TestCase {
 		$this->assertStringContainsString( '"Footer" (36)', $message );
 		$this->assertStringContainsString( 'post_id 36', $message );
 		$this->assertStringContainsString( 'detach', $message );
+	}
+
+	public function test_a_plain_block_with_the_mark_of_a_component() {
+		$page = self::in_page( '<!-- wp:divi/text {"globalModule":"35"} /-->' );
+		foreach ( array(
+			array( 'component_instance', array( 'op' => 'update', 'ref' => '1.1.1.1', 'set' => array( 'a' => 1 ) ) ),
+			array( 'invalid_argument', array( 'op' => 'detach', 'ref' => '1.1.1.1' ) ),
+		) as $case ) {
+			$message = $this->component_error( $case[0], $page, $case[1] );
+			$this->assertStringNotContainsString( 'use the operation detach', $message );
+			$this->assertStringContainsString( 'Visual Builder', $message );
+		}
 	}
 
 	public function test_detach() {

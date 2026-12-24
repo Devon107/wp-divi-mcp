@@ -5,8 +5,8 @@ it a global item). Change the original and every page changes. Use one when the 
 **content** in several places: a notice, opening hours, a call to action. For the same *look* with
 different content, use a preset (`divi://guide/presets`).
 
-These tools need access to the Divi Library and, to create or change originals, "Edit Global Items"
-in Divi's role editor.
+These tools, and adding or detaching a component, need access to the Divi Library in Divi's role
+editor and, to create or change originals, also "Edit Global Items".
 
 ## 1. Rules
 
@@ -139,6 +139,9 @@ After creating a component, that restores the page; the component stays in the D
   field in the original does not reach that page: look at `usage` and `keep_own_value`. `update` with
   `unset` on that page makes it follow the original again. Divi 5.21 does not do this.
 - An original must stay published: pages lose it otherwise.
+- When the Visual Builder saves a page, it can write a copy of the component's content into it.
+  `divi_inspect_page` shows that copy, which can be older than the original. Visitors see the
+  original: read it with its id as `post_id`.
 - Components in Divi 4 format are listed with a `note`. Open and save them in the Visual Builder
   before using them here.
 - In some components each page fills a part itself (also with a `note`). Insert and detach those in

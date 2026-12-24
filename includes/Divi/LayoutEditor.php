@@ -36,6 +36,9 @@ final class LayoutEditor {
 	/** Operations that take a whole block with everything in it. */
 	const WHOLE = array( 'move', 'duplicate', 'remove', 'detach' );
 
+	/** Said of a block with globalModule that is not the block Divi 5 shows components with. */
+	const MARKED = ' carries the mark of a component (globalModule) without being the block that Divi 5 shows components with, so it can be neither edited nor detached here. Change it in the Visual Builder. The whole block can be moved, duplicated or removed.';
+
 	/** @var BlockIndex */
 	private $index;
 
@@ -427,8 +430,10 @@ final class LayoutEditor {
 			$this->filled[ $anchor['ref'] ][ $target['position'] ][] = array( $text, $marks );
 			return;
 		}
-		$at = 'first_child' === $target['position'] ? $anchor['open_end'] : $anchor['close_start'];
-		$this->splice( $at, $at, $text, $marks );
+		$last = 'last_child' === $target['position'];
+		$at   = $last ? $anchor['close_start'] : $anchor['open_end'];
+		// In an empty container both places are the same offset: what goes last stays last.
+		$this->splice( $at, $at, $text, $marks, $last && $anchor['open_end'] === $anchor['close_start'] ? 1 : 0 );
 	}
 
 	/**
@@ -481,7 +486,8 @@ final class LayoutEditor {
 		$name = self::placed_name( $node );
 		self::refuse_column( $name );
 		if ( $parent && in_array( $parent['name'], array( 'divi/row', 'divi/row-inner' ), true ) ) {
-			throw self::column_error();
+			$columns = implode( ', ', $this->index->children_of( $parent['ref'] ) );
+			throw new EditError( substr( $name, 5 ) . ' cannot go directly in a row; put it in one of its columns' . ( '' === $columns ? '' : ' (' . $columns . ')' ) . '.', 'invalid_position' );
 		}
 		if ( $same_parent ) {
 			return;
@@ -575,10 +581,11 @@ final class LayoutEditor {
 			if ( null === $n['raw'] || $this->is_removed( $n['ref'] ) ) {
 				continue;
 			}
-			$json = D5::encode_attrs( $n['attrs'] );
+			$json    = D5::encode_attrs( $n['attrs'] );
+			$strings = self::strings( $n['attrs'] );
 			foreach ( $ids as $id ) {
 				if ( isset( $id['html'] ) ) {
-					$found = false !== strpos( $json, '#' . $id['html'] . '"' );
+					$found = array() !== preg_grep( self::link_to( $id['html'] ), $strings );
 				} elseif ( isset( $id['loop'] ) ) {
 					$found = AttrPath::get( $n['attrs'], Loops::TARGET_PATH ) === $id['loop'];
 				} else {
@@ -589,6 +596,33 @@ final class LayoutEditor {
 				}
 			}
 		}
+	}
+
+	/**
+	 * Pattern of a value that links to an HTML id: a URL on its own, or a link inside HTML.
+	 *
+	 * @param string $id HTML id.
+	 * @return string
+	 */
+	private static function link_to( string $id ): string {
+		return '/(?:\A[^\s<>]*#' . preg_quote( $id, '/' ) . '\z|\bhref\s*=\s*["\']?[^\s"\'<>]*#' . preg_quote( $id, '/' ) . '(?=["\'\s>]))/u';
+	}
+
+	/**
+	 * Every string in some attributes.
+	 *
+	 * @param mixed $value Value.
+	 * @return string[]
+	 */
+	private static function strings( $value ): array {
+		if ( is_string( $value ) ) {
+			return array( $value );
+		}
+		$out = array();
+		foreach ( is_array( $value ) || $value instanceof \stdClass ? (array) $value : array() as $item ) {
+			$out = array_merge( $out, self::strings( $item ) );
+		}
+		return $out;
 	}
 
 	private function is_removed( string $ref ): bool {
@@ -615,6 +649,9 @@ final class LayoutEditor {
 		if ( ! is_array( $set ) || ! is_array( $unset ) || ( ! $set && ! $unset ) ) {
 			throw self::argument( 'update needs set {path: value} and/or unset [paths]' );
 		}
+		if ( $set && D5::is_list( $set ) ) {
+			throw self::argument( 'set must be an object {path: value}, not a list' );
+		}
 		AttrPath::check_list( $set, $unset );
 		if ( $this->components && ComponentRef::BLOCK === $node['name'] && ( '' === $node['parent'] || ! $this->component_around( $this->index->node( $node['parent'] ) ) ) ) {
 			$this->update_own( $node, $this->values( $set, self::placed_name( $node ), $i ), array_values( $unset ), $i );
@@ -623,7 +660,7 @@ final class LayoutEditor {
 		$this->refuse_component( $node );
 		$attrs = self::copy( $node['attrs'] );
 		foreach ( $this->values( $set, $node['name'], $i ) as $path => $value ) {
-			AttrPath::set( $attrs, (string) $path, $value );
+			AttrPath::set( $attrs, (string) $path, self::like( $value, AttrPath::get( $attrs, (string) $path ) ) );
 		}
 		foreach ( AttrPath::last_first( $unset ) as $path ) {
 			if ( ! AttrPath::unset( $attrs, $path ) ) {
@@ -636,6 +673,28 @@ final class LayoutEditor {
 			'i'  => $i,
 			'at' => $node['start'],
 		);
+	}
+
+	/**
+	 * A new value whose empty arrays are objects where the old value has objects: decoded JSON
+	 * does not tell {} from [].
+	 *
+	 * @param mixed $value New value.
+	 * @param mixed $old   Value it replaces.
+	 * @return mixed
+	 */
+	private static function like( $value, $old ) {
+		if ( array() === $value ) {
+			return $old instanceof \stdClass ? new \stdClass() : $value;
+		}
+		if ( ! is_array( $value ) ) {
+			return $value;
+		}
+		$old = (array) $old;
+		foreach ( $value as $key => $item ) {
+			$value[ $key ] = self::like( $item, $old[ $key ] ?? null );
+		}
+		return $value;
 	}
 
 	/**
@@ -709,7 +768,7 @@ final class LayoutEditor {
 	private function detach( array $node ): void {
 		$this->check_whole( $node );
 		if ( ComponentRef::BLOCK !== $node['name'] ) {
-			throw self::argument( 'block ' . $node['ref'] . ' does not show a component, so there is nothing to detach' );
+			throw self::argument( 'block ' . $node['ref'] . ( $node['component'] ? rtrim( self::MARKED, '.' ) : ' does not show a component, so there is nothing to detach' ) );
 		}
 		$found = $this->original( $node );
 		foreach ( $this->index->nodes() as $inner ) {
@@ -916,6 +975,9 @@ final class LayoutEditor {
 		if ( ! $around ) {
 			return;
 		}
+		if ( ComponentRef::BLOCK !== $around['name'] ) {
+			throw new EditError( 'Block ' . $around['ref'] . self::MARKED, 'component_instance', array( 'ref' => $around['ref'] ) );
+		}
 		$id    = $around['attrs']->globalModule ?? null;
 		$id    = is_scalar( $id ) ? (int) $id : 0;
 		$found = $this->components ? ( $this->components )( $id ) : null;
@@ -940,12 +1002,23 @@ final class LayoutEditor {
 		return $node;
 	}
 
-	private function splice( int $start, int $end, string $text, array $marks = array() ): void {
+	/**
+	 * Note a replacement for finish().
+	 *
+	 * @param int    $start First byte to replace.
+	 * @param int    $end   Byte after the last one; the same as $start to insert.
+	 * @param string $text  New text.
+	 * @param array  $marks Mark => offset in $text.
+	 * @param int    $rank  Order among insertions at the same offset, before the order of the call.
+	 * @return void
+	 */
+	private function splice( int $start, int $end, string $text, array $marks = array(), int $rank = 0 ): void {
 		$this->splices[] = array(
 			'start' => $start,
 			'end'   => $end,
 			'text'  => $text,
 			'marks' => $marks,
+			'rank'  => $rank,
 			'order' => count( $this->splices ),
 		);
 	}
@@ -962,7 +1035,7 @@ final class LayoutEditor {
 			$this->splices,
 			static function ( $a, $b ) {
 				// At the same offset: insertions first, in the order they were asked for.
-				return array( $a['start'], $a['end'], $a['order'] ) <=> array( $b['start'], $b['end'], $b['order'] );
+				return array( $a['start'], $a['end'], $a['rank'], $a['order'] ) <=> array( $b['start'], $b['end'], $b['rank'], $b['order'] );
 			}
 		);
 		$old   = $this->index->content();

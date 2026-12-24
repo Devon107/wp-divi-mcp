@@ -87,7 +87,7 @@ if ( '1' === getenv( 'WPDM_TEST_POLYLANG' ) ) {
 			if ( PLL()->model->get_language( $slug ) ) {
 				continue;
 			}
-			PLL()->model->add_language(
+			$added = PLL()->model->add_language(
 				array(
 					'name'       => $languages[ $slug ]['name'],
 					'slug'       => $slug,
@@ -96,6 +96,10 @@ if ( '1' === getenv( 'WPDM_TEST_POLYLANG' ) ) {
 					'term_group' => $position,
 				)
 			);
+			if ( is_wp_error( $added ) ) {
+				fwrite( STDERR, 'Polylang could not add ' . $slug . ': ' . $added->get_error_message() . "\n" );
+				exit( 1 );
+			}
 		}
 	}
 

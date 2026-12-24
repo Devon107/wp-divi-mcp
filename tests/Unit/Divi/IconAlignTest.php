@@ -93,6 +93,12 @@ class IconAlignTest extends WP_UnitTestCase {
 		$header = $find( array( 'pattern' => 'section_header', 'args' => array( 'eyebrow_label' => 'E', 'title' => 'T', 'intro' => 'I', 'align' => 'center' ) ) );
 		$this->assertSame( 'center', $header[1]->attrs['module']['advanced']['text']['text']['desktop']['value']['orientation'] );
 
+		$this->assertSame( 'center', $header[0]->children[0]->attrs['module']['advanced']['text']['text']['desktop']['value']['orientation'], 'the small label follows its heading' );
+		$plain = $find( array( 'pattern' => 'section_header', 'args' => array( 'eyebrow_label' => 'E', 'title' => 'T' ) ) );
+		$this->assertArrayNotHasKey( 'module', $plain[0]->children[0]->attrs );
+		$untitled = $find( array( 'pattern' => 'section_header', 'args' => array( 'eyebrow_label' => '', 'title' => 'T', 'align' => 'right' ) ) );
+		$this->assertArrayNotHasKey( 'module', $untitled[0]->children[0]->attrs, 'a heading keeps its own alignment' );
+
 		$own  = json_decode(
 			'{"text": {"html": "<p>x</p>", "attrs": {
 				"content": {"decoration": {"bodyFont": {"body": {"font": {"$rv": {"desktop": {"textAlign": "center"}, "phone": {"textAlign": "left"}}}}}}},

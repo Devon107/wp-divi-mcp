@@ -39,9 +39,10 @@ final class Translator {
 
 	/**
 	 * Meta never copied to a translation: WordPress bookkeeping, this plugin's, the language
-	 * plugins', and a canonical URL (it would point the translation at the source).
+	 * plugins', a canonical URL (it would point the translation at the source), and the content
+	 * from before the Divi builder.
 	 */
-	const SKIPPED_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_thumbnail_id', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug', '_encloseme', '_pingme', '_yoast_wpseo_canonical' );
+	const SKIPPED_META = array( '_edit_lock', '_edit_last', '_wp_old_slug', '_wp_old_date', '_thumbnail_id', '_wp_trash_meta_status', '_wp_trash_meta_time', '_wp_desired_post_slug', '_encloseme', '_pingme', '_yoast_wpseo_canonical', '_et_pb_old_content' );
 
 	/**
 	 * Meta key prefixes never copied (this plugin, WPML, Polylang, Divi caches of the old content).
@@ -97,6 +98,7 @@ final class Translator {
 		if ( $prep['page']['code_blocks'] > 0 ) {
 			$warnings[] = sprintf( '%d code module(s): only the text between tags is translatable; scripts, styles, comments and shortcodes are shown as ⟦n⟧ markers and must be kept.', $prep['page']['code_blocks'] );
 		}
+		$warnings = array_merge( $warnings, self::lost_tags_warning( $src, $prep ) );
 		try {
 			$footer = ThemeBuilderFooter::info( $l );
 		} catch ( ToolError $e ) {
@@ -218,7 +220,7 @@ final class Translator {
 			throw new ToolError( self::UNSAFE_MARKUP_MESSAGE, 'forbidden' );
 		}
 
-		$warnings = $prep['notes'];
+		$warnings = array_merge( $prep['notes'], self::lost_tags_warning( $src, $prep ) );
 		$missing  = array_keys( array_diff_key( $known, $segments ) );
 		if ( $missing ) {
 			$warnings[] = 'No translation for ' . count( $missing ) . ' segment(s), kept in the source language: ' . implode( ', ', $missing ) . '.';
@@ -243,7 +245,7 @@ final class Translator {
 				}
 			}
 			foreach ( $contributing as $g ) {
-				$result = Segments::apply( (string) $g['post']->post_content, $by_scope['globals'][ $g['id'] ] ?? array(), array(), $link_map, $post_map, $filter, $bcp47 );
+				$result = Segments::apply( (string) $g['post']->post_content, $by_scope['globals'][ $g['id'] ] ?? array(), $global_map, $link_map, $post_map, $filter, $bcp47 );
 				foreach ( $result['fallbacks'] as $id ) {
 					$warnings[] = self::fallback_warning( 'g' . $g['id'] . '.' . $id );
 				}
@@ -474,16 +476,9 @@ final class Translator {
 		}
 
 		$globals = array();
-		$notes   = array();
-		$ids     = array_map( 'intval', array_keys( $page['globals'] ) );
-		sort( $ids );
-		foreach ( $ids as $id ) {
-			$g = self::global_module( $id, $l, $target );
-			if ( null !== $g['note'] ) {
-				$notes[] = $g['note'];
-			}
-			$globals[] = $g;
-		}
+		self::collect_globals( $page['globals'], $l, $target, $globals );
+		$globals = array_values( array_filter( $globals ) );
+		$notes   = array_values( array_filter( array_column( $globals, 'note' ) ) );
 
 		return array(
 			'source_language' => $source_language,
@@ -495,6 +490,34 @@ final class Translator {
 			'globals'         => $globals,
 			'notes'           => $notes,
 		);
+	}
+
+	/**
+	 * The global modules of some content and, before each one that will be translated, those
+	 * inside it: create() needs their new ids first.
+	 *
+	 * @param array      $used   Library id => uses, from Segments::extract().
+	 * @param Languages  $l      Language adapter.
+	 * @param string     $target Target language code.
+	 * @param array      $out    Library id => global_module() (added to; null while its content is read,
+	 *                           so modules that contain each other end).
+	 * @return void
+	 */
+	private static function collect_globals( array $used, Languages $l, string $target, array &$out ): void {
+		$ids = array_map( 'intval', array_keys( $used ) );
+		sort( $ids );
+		foreach ( $ids as $id ) {
+			if ( array_key_exists( $id, $out ) ) {
+				continue;
+			}
+			$out[ $id ] = null;
+			$g          = self::global_module( $id, $l, $target );
+			if ( null !== $g['extract'] ) {
+				self::collect_globals( $g['extract']['globals'], $l, $target, $out );
+			}
+			unset( $out[ $id ] ); // Its place is after the ones inside it.
+			$out[ $id ] = $g;
+		}
 	}
 
 	/**
@@ -629,7 +652,7 @@ final class Translator {
 	 * @return string|null
 	 */
 	private static function resolve_own( array $seg, string $tr, ?callable $filter ): ?string {
-		if ( '' === trim( $tr ) || Protect::tags( $tr ) !== Protect::tags( $seg['text'] ) ) {
+		if ( '' === trim( $tr ) || ! Protect::same_markup( $tr, $seg['text'] ) ) {
 			return null;
 		}
 		if ( 'html' !== $seg['kind'] ) {
@@ -670,7 +693,7 @@ final class Translator {
 	 * @return string
 	 */
 	private static function fallback_warning( string $id ): string {
-		return 'Segment ' . $id . ' kept the source text: its translation was empty, or dropped or changed a ⟦n⟧ marker or an HTML tag.';
+		return 'Segment ' . $id . ' kept the source text: its translation was empty, or dropped or changed a ⟦n⟧ marker, an HTML tag or an attribute (only alt, title, aria-label, placeholder, href, hreflang, lang and dir may change).';
 	}
 
 	// ----- links -------------------------------------------------------------
@@ -839,12 +862,16 @@ final class Translator {
 	 * @param int       $new_id    New post id.
 	 * @param string    $target    Target language code.
 	 * @return void
-	 * @throws ToolError invalid_argument.
+	 * @throws ToolError conflict (another request created the translation meanwhile), invalid_argument.
 	 */
 	private static function link( Languages $l, int $source_id, int $new_id, string $target ): void {
 		try {
 			$l->link( $source_id, $new_id, $target );
 		} catch ( \InvalidArgumentException $e ) {
+			$existing = $l->translation_of( $source_id, $target );
+			if ( null !== $existing && $existing !== $new_id ) {
+				throw new ToolError( $e->getMessage(), 'conflict', array( 'existing_id' => $existing ) );
+			}
 			throw new ToolError( $e->getMessage(), 'invalid_argument' );
 		}
 	}
@@ -1122,6 +1149,45 @@ final class Translator {
 		if ( current_user_can( 'unfiltered_html' ) ) {
 			return false;
 		}
+		foreach ( self::saved_contents( $src, $prep ) as $content ) {
+			if ( Segments::has_unsafe_markup( $content, 'wp_kses_post' ) ) {
+				return true;
+			}
+		}
+		return false;
+	}
+
+	/**
+	 * A warning when kses would take tags such as iframe or form out of the copy (none for users
+	 * with unfiltered_html, or when the translation is refused anyway).
+	 *
+	 * @param \WP_Post $src  Source post.
+	 * @param array    $prep From prepare().
+	 * @return string[]
+	 */
+	private static function lost_tags_warning( \WP_Post $src, array $prep ): array {
+		if ( current_user_can( 'unfiltered_html' ) || self::has_unsaveable_markup( $src, $prep ) ) {
+			return array();
+		}
+		$lost = array();
+		foreach ( self::saved_contents( $src, $prep ) as $content ) {
+			$lost = array_merge( $lost, Segments::lost_tags( $content, 'wp_kses_post' ) );
+		}
+		if ( ! $lost ) {
+			return array();
+		}
+		return array( 'Your account cannot save these tags (unfiltered_html), so the translation loses them: <' . implode( '>, <', array_unique( $lost ) ) . '>. Ask an administrator to create it to keep them.' );
+	}
+
+	/**
+	 * Contents a translation is saved from: the page, the library items that get a new version,
+	 * and the existing versions it embeds.
+	 *
+	 * @param \WP_Post $src  Source post.
+	 * @param array    $prep From prepare().
+	 * @return string[]
+	 */
+	private static function saved_contents( \WP_Post $src, array $prep ): array {
 		$contents = array( (string) $src->post_content );
 		foreach ( $prep['globals'] as $g ) {
 			if ( null !== $g['extract'] ) {
@@ -1130,12 +1196,7 @@ final class Translator {
 				$contents[] = (string) get_post_field( 'post_content', $g['translation'], 'raw' );
 			}
 		}
-		foreach ( $contents as $content ) {
-			if ( Segments::has_unsafe_markup( $content, 'wp_kses_post' ) ) {
-				return true;
-			}
-		}
-		return false;
+		return $contents;
 	}
 
 	/**
@@ -1148,17 +1209,18 @@ final class Translator {
 	 */
 	private static function pages_using( int $id, Languages $l, string $target ): int {
 		global $wpdb;
-		$like = '%' . $wpdb->esc_like( '"globalModule":"' . $id . '"' ) . '%';
 		$ids  = $wpdb->get_col( // phpcs:ignore WordPress.DB.DirectDatabaseQuery
 			$wpdb->prepare(
-				"SELECT ID FROM {$wpdb->posts} WHERE post_type NOT IN ('revision', %s) AND post_status NOT IN ('trash', 'auto-draft', 'inherit') AND post_content LIKE %s",
+				"SELECT ID FROM {$wpdb->posts} WHERE post_type NOT IN ('revision', %s) AND post_status NOT IN ('trash', 'auto-draft', 'inherit') AND post_content LIKE %s AND post_content LIKE %s",
 				self::LIBRARY_TYPE,
-				$like
+				'%' . $wpdb->esc_like( '"globalModule"' ) . '%',
+				'%' . $id . '%'
 			)
 		);
 		$count = 0;
 		foreach ( (array) $ids as $post_id ) {
-			if ( $l->post_language( (int) $post_id ) === $target ) {
+			if ( $l->post_language( (int) $post_id ) === $target
+				&& preg_match( '/"globalModule"\s*:\s*("?)' . $id . '\1\s*[,}]/', (string) get_post_field( 'post_content', (int) $post_id, 'raw' ) ) ) {
 				++$count;
 			}
 		}

@@ -7,6 +7,7 @@
 
 namespace WPDM\Tools\Divi;
 
+use WPDM\Divi\Components;
 use WPDM\Divi\LayoutInput;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
@@ -53,7 +54,7 @@ final class CreatePage extends Tool {
 					),
 					'date'   => array(
 						'type'        => 'string',
-						'description' => 'Publication date for status=future, in the site timezone (e.g. 2030-01-31 09:00:00) or ISO 8601 with an offset.',
+						'description' => 'Publication date, in the site timezone (e.g. 2030-01-31 09:00:00) or ISO 8601 with an offset. A past date backdates the page; publish with a future date schedules it.',
 					),
 				),
 				DiviSupport::apply_properties()
@@ -74,6 +75,9 @@ final class CreatePage extends Tool {
 		$has_layout = isset( $args['layout'] ) || isset( $args['markup'] ) || isset( $args['portability'] );
 		// Resolve and validate first: a bad layout creates nothing.
 		$resolved = $has_layout ? LayoutInput::resolve( $args ) : null;
+		if ( null !== $resolved ) {
+			Components::check_new( $resolved['content'] );
+		}
 
 		$plan    = PostSupport::plan(
 			$type,

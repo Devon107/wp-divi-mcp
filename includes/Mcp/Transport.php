@@ -141,6 +141,9 @@ class Transport {
 		}
 
 		$is_batch = array_keys( $decoded ) === range( 0, count( $decoded ) - 1 );
+		if ( preg_match( '/\{\s*\}/', $body ) ) {
+			$decoded = self::keep_empty_objects( $decoded, json_decode( $body ), $is_batch );
+		}
 		$messages = $is_batch ? $decoded : array( $decoded );
 
 		// Session handling. A (re-)initialize starts a fresh session, so a stale
@@ -252,6 +255,44 @@ class Transport {
 	private static function max_body(): int {
 		$default = defined( 'WPDM_MAX_BODY' ) ? (int) WPDM_MAX_BODY : self::DEFAULT_MAX_BODY;
 		return (int) apply_filters( 'wpdm_max_body', $default );
+	}
+
+	/**
+	 * Arguments are PHP arrays, where {} and [] look the same. In the values that an operation
+	 * stores (params.arguments.operations[].set) they are not: put back the empty objects there.
+	 *
+	 * @param array $decoded  Body decoded to arrays.
+	 * @param mixed $objects  The same body decoded to objects.
+	 * @param bool  $is_batch Whether the body is a list of messages.
+	 * @return array
+	 */
+	private static function keep_empty_objects( array $decoded, $objects, bool $is_batch ): array {
+		foreach ( $is_batch ? $objects : array( $objects ) as $m => $message ) {
+			$operations = $message->params->arguments->operations ?? null;
+			foreach ( is_array( $operations ) ? $operations : array() as $i => $operation ) {
+				if ( ! is_object( $operation->set ?? null ) ) {
+					continue;
+				}
+				$set = array_map( array( self::class, 'with_objects' ), (array) $operation->set );
+				if ( $is_batch ) {
+					$decoded[ $m ]['params']['arguments']['operations'][ $i ]['set'] = $set;
+				} else {
+					$decoded['params']['arguments']['operations'][ $i ]['set'] = $set;
+				}
+			}
+		}
+		return $decoded;
+	}
+
+	/**
+	 * @param mixed $value Value decoded to objects.
+	 * @return mixed The same with arrays, except for the empty objects.
+	 */
+	private static function with_objects( $value ) {
+		if ( is_object( $value ) && ! get_object_vars( $value ) ) {
+			return $value;
+		}
+		return is_object( $value ) || is_array( $value ) ? array_map( array( self::class, 'with_objects' ), (array) $value ) : $value;
 	}
 
 	/**

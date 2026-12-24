@@ -13,6 +13,7 @@ use WPDM\Mcp\Context;
 use WPDM\Mcp\Registry;
 use WPDM\Mcp\Server;
 use WPDM\Mcp\ToolError;
+use WPDM\Tools\WordPress\PostSupport;
 use WPDM\Tools\WordPress\Registrar;
 
 class ContentToolsTest extends WP_UnitTestCase {
@@ -701,8 +702,7 @@ class ContentToolsTest extends WP_UnitTestCase {
 		$this->assertSame( '2020-05-01 10:00:00', get_post( $id )->post_date );
 		$this->assertSame( 'publish', get_post( $id )->post_status );
 		$this->assertSame( 'publish', $data['status'] );
-		$this->assertArrayHasKey( 'previous_date', $data );
-		$this->assertNotSame( $data['date'], $data['previous_date'] );
+		$this->assertStringStartsWith( '2024-03-04T05:06:07', $data['previous_date'] );
 		$this->assertStringStartsWith( '2020-05-01', $data['date'] );
 	}
 
@@ -729,8 +729,31 @@ class ContentToolsTest extends WP_UnitTestCase {
 		$this->assertSame( '2021-01-02 03:04:05', $post->post_date );
 	}
 
+	public function test_date_with_an_offset_becomes_site_time() {
+		update_option( 'timezone_string', 'America/Bogota' ); // UTC-5, no summer time.
+		$args = array( 'post_type' => 'post', 'title' => 'Offset', 'date' => '2021-01-02T03:04:05+02:00' );
+		$post = get_post( $this->ok( $this->admin, 'create_post', $args )['id'] );
+		$this->assertSame( '2021-01-01 20:04:05', $post->post_date );
+		$this->assertSame( 'draft', $post->post_status );
+	}
+
+	public function test_update_date_on_draft() {
+		$id   = self::factory()->post->create( array( 'post_type' => 'post', 'post_status' => 'draft' ) );
+		$data = $this->ok( $this->admin, 'update_post', array( 'id' => $id, 'date' => '2021-01-02 03:04:05' ) );
+		$this->assertSame( 'draft', $data['status'] );
+		$this->assertStringStartsWith( '2021-01-02T03:04:05', $data['date'] );
+		$this->assertSame( '2021-01-02 03:04:05', get_post( $id )->post_date );
+	}
+
+	public function test_discard_created_without_a_trash_leaves_a_draft() {
+		$id = self::factory()->post->create( array( 'post_status' => 'publish' ) );
+		PostSupport::discard_created( $id, false );
+		$this->assertSame( 'draft', get_post_status( $id ) );
+		PostSupport::discard_created( $id, true );
+		$this->assertSame( 'trash', get_post_status( $id ) );
+	}
+
 	public function test_future_with_past_date_fails() {
-		$this->fails( $this->admin, 'create_post', array( 'title' => 'x', 'status' => 'future', 'date' => '2001-01-01 10:00:00' ), 'future' );
 		$this->assertSame( 'invalid_argument', $this->error_code( $this->admin, 'create_post', array( 'title' => 'x', 'status' => 'future', 'date' => '2001-01-01 10:00:00' ) ) );
 	}
 

@@ -386,6 +386,23 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$this->assertSame( array( $before, $count ), array( self::raw( $page ), self::layouts() ) );
 	}
 
+	/** A plugin can fail while WordPress saves the original, when nobody knows its id yet. */
+	public function test_create_leaves_nothing_when_a_plugin_fails_while_saving() {
+		$page   = ComponentsTest::page( ComponentsTest::text( 'x' ), array( 'post_status' => 'draft' ) );
+		$before = self::raw( $page );
+		$count  = self::layouts();
+		$fail   = static function () {
+			throw new RuntimeException( 'plugin failed' );
+		};
+		foreach ( array( 'save_post_et_pb_layout', 'set_object_terms' ) as $hook ) {
+			add_action( $hook, $fail );
+			$message = $this->refuses( 'create_failed', 'divi_create_component', array( 'name' => 'A', 'from' => self::from( $page, '1' ) ) );
+			remove_action( $hook, $fail );
+			$this->assertStringContainsString( 'plugin failed', $message );
+			$this->assertSame( array( $before, $count ), array( self::raw( $page ), self::layouts() ), $hook );
+		}
+	}
+
 	public function test_create_when_the_page_changes_meanwhile() {
 		$page  = ComponentsTest::page( ComponentsTest::text( 'x' ), array( 'post_status' => 'draft' ) );
 		$count = self::layouts();
@@ -512,6 +529,55 @@ class ComponentToolsTest extends WP_UnitTestCase {
 		$GLOBALS['et_pb_role_settings'] = array( 'editor' => array( 'edit_global_library' => 'off' ) );
 		$this->refuses( 'forbidden', $tool, $args, $editor );
 		$this->assertSame( $before, self::raw( $text ) );
+	}
+
+	/** Divi hides its library from a role without the permission: new uses and detaching need it. */
+	public function test_using_a_component_needs_the_library_permission() {
+		$editor = self::factory()->user->create( array( 'role' => 'editor' ) );
+		$text   = ComponentsTest::component( ComponentsTest::own_text( 'Base' ) );
+		$page   = ComponentsTest::page( ComponentsTest::ref( $text ) . ComponentsTest::text( 'x' ), array( 'post_status' => 'draft' ) );
+		$node   = array( 'component' => array( 'id' => $text ) );
+		$before = self::raw( $page );
+		$pages  = wp_count_posts( 'page' );
+		$ops    = array(
+			array( 'op' => 'detach', 'ref' => self::REF_AT ),
+			array( 'op' => 'insert', 'ref' => self::REF_AT, 'position' => 'after', 'layout' => array( 'blocks' => array( $node ) ) ),
+			array( 'op' => 'insert', 'ref' => self::REF_AT, 'position' => 'after', 'markup' => ComponentsTest::ref( $text ) ),
+		);
+		$GLOBALS['et_pb_role_settings'] = array( 'editor' => array( 'divi_library' => 'off' ) );
+		foreach ( $ops as $op ) {
+			$this->refuses( 'forbidden', 'divi_edit_layout', self::edit_args( $page, array( $op ) ), $editor );
+		}
+		$blank = ComponentsTest::page( '', array( 'post_status' => 'draft' ) );
+		$this->refuses( 'forbidden', 'divi_apply_layout', array( 'post_id' => $blank, 'layout' => self::tree( $node ) ), $editor );
+		$this->refuses( 'forbidden', 'divi_create_page', array( 'title' => 'T', 'layout' => self::tree( $node ) ), $editor );
+		$this->assertSame( $before, self::raw( $page ) );
+		$this->assertEquals( (int) $pages->draft + 1, (int) wp_count_posts( 'page' )->draft );
+
+		// What the page already shows does not get in the way of other changes.
+		$update = array( 'op' => 'update', 'ref' => '1.1.1.2', 'set' => array( self::TEXT => 'New' ) );
+		foreach ( array(
+			array( 'divi_edit_layout', self::edit_args( $page, array( $update ) ) ),
+			array( 'divi_apply_layout', array( 'post_id' => $page, 'layout' => self::tree( $node ) ) ),
+		) as list( $tool, $args ) ) {
+			$result = $this->call( $editor, $tool, $args );
+			$this->assertArrayNotHasKey( 'isError', $result, $result['content'][0]['text'] );
+		}
+		$GLOBALS['et_pb_role_settings'] = array();
+		$result = $this->call( $editor, 'divi_edit_layout', self::edit_args( $page, array( $ops[0] ) ) );
+		$this->assertArrayNotHasKey( 'isError', $result, $result['content'][0]['text'] );
+	}
+
+	public function test_theme_builder_layouts_need_the_library_permission_too() {
+		$section  = ComponentsTest::component( '<!-- wp:divi/section -->' . ComponentsTest::text( 'x' ) . '<!-- /wp:divi/section -->', 'section' );
+		$template = $this->ok( 'divi_create_theme_builder_template', array( 'title' => 'Sandbox' ) );
+		$args     = array( 'template_id' => $template['template_id'], 'layout_type' => 'header', 'markup' => ComponentsTest::ref( $section, 'divi/section' ) );
+
+		$GLOBALS['et_pb_role_settings'] = array( 'administrator' => array( 'divi_library' => 'off' ) );
+		$message = $this->refuses( 'forbidden', 'divi_set_theme_builder_layout', $args );
+		$this->assertStringContainsString( 'Divi Library', $message );
+		$GLOBALS['et_pb_role_settings'] = array();
+		$this->ok( 'divi_set_theme_builder_layout', $args );
 	}
 
 	public function test_an_original_keeps_one_main_block_of_its_type() {

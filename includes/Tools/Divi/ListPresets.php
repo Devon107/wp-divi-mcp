@@ -69,6 +69,9 @@ final class ListPresets extends Tool {
 				$found['type'] => $found['owner'],
 				'default'      => $found['default'],
 			);
+			if ( 10 !== (int) ( $found['item']['priority'] ?? 10 ) ) {
+				$row['priority'] = (int) $found['item']['priority']; // 10 when Divi has none.
+			}
 			if ( null !== $id ) {
 				$row['attrs'] = (object) ( $found['item']['attrs'] ?? array() );
 				$out['usage'] = Presets::usage( $id );

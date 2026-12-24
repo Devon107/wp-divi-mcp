@@ -57,4 +57,33 @@ class ProtectTest extends TestCase {
 		$this->assertSame( '<p>Plain</p>', Protect::unmask( '<p>Plain</p>', array() ) );
 		$this->assertNull( Protect::unmask( '<p>⟦1⟧</p>', array() ) );
 	}
+
+	public function test_divi_variables_are_protected() {
+		$var  = '$variable({"type":"content","value":{"name":"post_title","settings":{"before":"a (b)"}}})$';
+		$html = '<p>Call ' . $var . ' for $5 or ' . $var . '</p>';
+		$m    = Protect::mask( $html );
+		$this->assertSame( '<p>Call ⟦1⟧ for $5 or ⟦2⟧</p>', $m['text'] );
+		$this->assertSame( $html, Protect::unmask( $m['text'], $m['parts'] ) );
+		$this->assertSame( array(), Protect::mask( 'Costs $variable( and more' )['parts'], 'An unclosed one is text.' );
+	}
+
+	public function test_same_markup() {
+		$source = '<p class="lead"><a href="/a/" title="Hi">One</a> and <a href="/b/">two</a><br /><img src="x.jpg" alt="Dog"></p>';
+		$same   = array(
+			'order, prose attributes, quotes' => '<p class=\'lead\'><a href="/b/">Deux</a> et <a title="Salut" href="/a/">un</a><br><img src="x.jpg" alt="Chien"></p>',
+			'link to another language'        => '<p class="lead"><a href="/fr/a/" hreflang="fr">Un</a> et <a href="/b/">deux</a><br /><img src="x.jpg" alt="Chien"></p>',
+		);
+		foreach ( $same as $label => $html ) {
+			$this->assertTrue( Protect::same_markup( $html, $source ), $label );
+		}
+		$other = array(
+			'class'  => str_replace( 'lead', 'plomb', $source ),
+			'src'    => str_replace( 'x.jpg', 'y.jpg', $source ),
+			'added'  => str_replace( '<img ', '<img onerror="x()" ', $source ),
+			'tag'    => str_replace( '<br />', '', $source ),
+		);
+		foreach ( $other as $label => $html ) {
+			$this->assertFalse( Protect::same_markup( $html, $source ), $label );
+		}
+	}
 }

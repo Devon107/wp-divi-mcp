@@ -168,7 +168,16 @@ abstract class Languages {
 	 * @return bool
 	 */
 	private static function wpml_active(): bool {
-		return defined( 'ICL_SITEPRESS_VERSION' ) && has_filter( 'wpml_active_languages' );
+		return (bool) apply_filters( 'wpdm_wpml_active', defined( 'ICL_SITEPRESS_VERSION' ) && has_filter( 'wpml_active_languages' ) );
+	}
+
+	/**
+	 * Whether Polylang and WPML are both active, which neither plugin supports.
+	 *
+	 * @return bool
+	 */
+	public static function both_active(): bool {
+		return self::polylang_active() && self::wpml_active();
 	}
 
 	/**

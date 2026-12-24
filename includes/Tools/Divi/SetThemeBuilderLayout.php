@@ -7,6 +7,7 @@
 
 namespace WPDM\Tools\Divi;
 
+use WPDM\Divi\Components;
 use WPDM\Divi\LayoutInput;
 use WPDM\Mcp\Context;
 use WPDM\Mcp\Tool;
@@ -64,6 +65,7 @@ final class SetThemeBuilderLayout extends Tool {
 		$template = ThemeBuilderSupport::require_template( $args['template_id'] );
 		ThemeBuilderSupport::check_writable( $template, $args );
 		$resolved = LayoutInput::resolve( $args );
+		Components::check_new( $resolved['content'], (string) ThemeBuilderSupport::layout_content( ThemeBuilderSupport::layout_id( $template, $type ) ) );
 
 		$backup = ThemeBuilderSupport::backup_slot( $template, $type, $ctx );
 		try {

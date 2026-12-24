@@ -35,6 +35,16 @@ class WPDM_Transport_Test_Tool extends Tool {
 	}
 }
 
+/** Says how the arguments of each operation arrived. */
+class WPDM_Transport_Arguments_Tool extends WPDM_Transport_Test_Tool {
+	public function name(): string {
+		return 'show_operations';
+	}
+	public function execute( array $args, Context $ctx ): array {
+		return array( 'php' => serialize( $args ) );
+	}
+}
+
 class TransportTest extends WP_UnitTestCase {
 
 	const ROUTE = '/wp-divi-mcp/v1/mcp';
@@ -64,6 +74,7 @@ class TransportTest extends WP_UnitTestCase {
 			'wpdm_registry',
 			static function ( Registry $registry ) {
 				$registry->add_tool( new WPDM_Transport_Test_Tool() );
+				$registry->add_tool( new WPDM_Transport_Arguments_Tool() );
 				return $registry;
 			}
 		);
@@ -437,6 +448,31 @@ class TransportTest extends WP_UnitTestCase {
 		$result = $res->get_data()['result']['structuredContent'];
 		$this->assertSame( $this->admin_id, $result['user'] );
 		$this->assertTrue( $result['can_manage'] );
+	}
+
+	/** In a value to store, {} and [] are not the same; everything else arrives as PHP arrays. */
+	public function test_empty_objects_in_set_arrive_as_objects() {
+		$call     = '{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"show_operations","arguments":%s}}';
+		$args     = '{"operations":[{"op":"update","set":{"a.b":{},"c":{"d":{},"e":[],"f":[{}],"g":{"h":1}}},"loop":{}},"x"],"other":{}}';
+		$expected = array(
+			'operations' => array(
+				array(
+					'op'   => 'update',
+					'set'  => array(
+						'a.b' => new stdClass(),
+						'c'   => array( 'd' => new stdClass(), 'e' => array(), 'f' => array( new stdClass() ), 'g' => array( 'h' => 1 ) ),
+					),
+					'loop' => array(),
+				),
+				'x',
+			),
+			'other'      => array(),
+		);
+		$single = $this->send( sprintf( $call, 1, $args ) )->get_data();
+		$this->assertEquals( $expected, unserialize( $single['result']['structuredContent']['php'] ) );
+		$batch = $this->send( '[' . sprintf( $call, 1, '{"operations":[{"set":{}}]}' ) . ',' . sprintf( $call, 2, $args ) . ']' )->get_data();
+		$this->assertEquals( array( 'operations' => array( array( 'set' => array() ) ) ), unserialize( $batch[0]['result']['structuredContent']['php'] ) );
+		$this->assertEquals( $expected, unserialize( $batch[1]['result']['structuredContent']['php'] ) );
 	}
 
 	public function test_route_is_registered_with_open_permission_callback() {

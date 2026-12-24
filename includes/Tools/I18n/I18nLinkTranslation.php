@@ -24,7 +24,7 @@ final class I18nLinkTranslation extends Tool {
 	}
 
 	public function description(): string {
-		return "Link two existing posts as translations of each other (nothing is copied). Both need a language already (i18n_set_language; codes from i18n_status), in different languages, and the same post type. Fails with conflict when the source already has a different post in that language, or the translation is already linked to another post. Returns the translation group by language code.";
+		return 'Link two existing posts as translations of each other (nothing is copied). Both need a language already (i18n_set_language; codes from i18n_status), in different languages, and the same post type. Fails with conflict when the source already has a different post in that language, or the translation is already linked to another post. Returns the translation group by language code; not_shown lists the languages of posts you may not read.';
 	}
 
 	public function input_schema(): array {
@@ -95,6 +95,6 @@ final class I18nLinkTranslation extends Tool {
 			throw new ToolError( $e->getMessage(), 'invalid_argument' );
 		}
 
-		return array( 'translations' => I18nSupport::group( $languages, $source->ID ) );
+		return I18nSupport::group_result( $languages, $source->ID );
 	}
 }

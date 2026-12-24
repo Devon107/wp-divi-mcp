@@ -176,6 +176,33 @@ class PresetToolsTest extends WP_UnitTestCase {
 		$this->assertNotContains( 'modulePreset', $out['left_out'] );
 	}
 
+	/** The style of a module is what it shows, also when that comes from the default preset. */
+	public function test_from_a_module_with_the_default_preset() {
+		$id   = $this->create( 'Base', array( self::FONT => array( 'size' => '20px', 'color' => '#111111' ) ) );
+		$data = Presets::read();
+		$data['module']['divi/text']['default'] = $id;
+		GlobalPreset::save_data( $data );
+		$page = self::page( self::html( 'x', self::font( array( 'size' => '25px' ) ) ) );
+		$out  = $this->ok( 'divi_save_preset', array( 'name' => 'Copy', 'from' => self::from( $page ) ) );
+		$this->assertEquals( self::font( array( 'size' => '25px', 'color' => '#111111' ) ), self::stored( $out['id'] )['attrs'] );
+	}
+
+	public function test_from_a_fullwidth_section() {
+		$padding = array( 'module' => array( 'decoration' => array( 'spacing' => array( 'desktop' => array( 'value' => array( 'padding' => array( 'top' => '9px' ) ) ) ) ) ) );
+		$section = D5::merge( array( 'builderVersion' => ET_BUILDER_VERSION ) + $padding, array( 'module' => array( 'advanced' => array( 'type' => array( 'desktop' => array( 'value' => 'fullwidth' ) ) ) ) ) );
+		$page    = self::factory()->post->create(
+			array(
+				'post_type'    => 'page',
+				'post_status'  => 'draft',
+				'post_content' => wp_slash( '<!-- wp:divi/section ' . D5::encode_attrs( $section ) . ' --><!-- /wp:divi/section -->' ),
+			)
+		);
+		$out     = $this->ok( 'divi_save_preset', array( 'name' => 'Wide', 'from' => self::from( $page, '1' ) ) );
+		$this->assertSame( 'divi/fullwidth-section', $out['module'] );
+		$this->assertSame( $padding, self::stored( $out['id'] )['attrs'] );
+		$this->assertSame( array( $out['id'] ), array_keys( Presets::read()['module']['divi/fullwidth-section']['items'] ) );
+	}
+
 	public function test_from_refusals() {
 		$group = array( 'groupPreset' => array( 'designFont' => array( 'groupName' => 'divi/font', 'presetId' => array( 'g1' ) ) ) );
 		$page  = self::page( self::html( 'plain' ) . self::html( 'group', $group + self::font( array( 'size' => '1px' ) ) ) );
@@ -243,6 +270,54 @@ class PresetToolsTest extends WP_UnitTestCase {
 		$again = $this->ok( 'divi_save_preset', array( 'id' => $id, 'presets_hash' => Presets::hash(), 'set' => array( self::FONT . '.size' => '21px' ) ) );
 		$this->assertSame( array(), $again['changed'] );
 		$this->assertNull( $again['backup_id'] );
+	}
+
+	/** Divi can keep other data in a preset, and set and unset on a path above it are about the style. */
+	public function test_edit_keeps_what_is_not_style() {
+		$id    = $this->create( 'Base', array( self::FONT => array( 'size' => '20px', 'color' => '#111111' ) ) );
+		$other = array( 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => 'Sample' ) ) ) );
+		$data  = Presets::read();
+		$data['module']['divi/text']['items'][ $id ]['attrs'] = D5::merge( self::font( array( 'size' => '20px', 'color' => '#111111' ) ), $other );
+		GlobalPreset::save_data( $data );
+		$save = function ( array $change ) use ( $id ) {
+			return $this->ok( 'divi_save_preset', array( 'id' => $id, 'presets_hash' => Presets::hash() ) + $change );
+		};
+		$save( array( 'set' => array( 'content' => self::font( array( 'size' => '21px' ) )['content'] ) ) );
+		$this->assertEquals( D5::merge( self::font( array( 'size' => '21px' ) ), $other ), self::stored( $id )['attrs'] );
+
+		$save( array( 'set' => array( 'module.decoration.spacing.desktop.value.margin.top' => '1px' ), 'unset' => array( 'content' ) ) );
+		$this->assertEquals( $other['content'], self::stored( $id )['attrs']['content'] );
+
+		$out = $save( array( 'unset' => array( 'content.innerContent' ) ) );
+		$this->assertStringContainsString( 'content.innerContent', implode( ' ', $out['warnings'] ) );
+		$this->assertSame( array(), $out['changed'] );
+	}
+
+	public function test_dry_run_of_a_preset_in_use_says_what_saving_needs() {
+		$id = $this->create();
+		self::page( self::html( 'x', array( 'modulePreset' => array( $id ) ) ), 'publish' );
+		$hash = Presets::hash();
+		$out  = $this->ok( 'divi_save_preset', array( 'id' => $id, 'presets_hash' => $hash, 'set' => array( self::FONT . '.size' => '1px' ), 'dry_run' => true ) );
+		$this->assertSame( self::font( array( 'size' => '1px' ) ), $out['attrs'] );
+		$this->assertStringContainsString( 'confirm_in_use', implode( ' ', $out['warnings'] ) );
+		$this->assertSame( $hash, Presets::hash() );
+	}
+
+	/** The guide says which of several presets wins; Divi decides. */
+	public function test_priority_decides_between_presets() {
+		$first  = $this->create( 'First', array( self::FONT . '.size' => '61px' ) );
+		$second = $this->create( 'Second', array( self::FONT . '.size' => '62px' ) );
+		$merged = static function () use ( $first, $second ) {
+			$attrs = GlobalPreset::get_merged_attrs( array( 'moduleName' => 'divi/text', 'moduleAttrs' => array( 'modulePreset' => array( $first, $second ) ), 'allData' => Presets::read(), 'presetOnly' => true ) );
+			return $attrs['content']['decoration']['bodyFont']['body']['font']['desktop']['value']['size'];
+		};
+		$this->assertSame( '62px', $merged() );
+		$this->assertArrayNotHasKey( 'priority', $this->ok( 'divi_list_presets', array( 'id' => $first ) )['presets'][0] );
+		$data = Presets::read();
+		$data['module']['divi/text']['items'][ $first ]['priority'] = 20;
+		GlobalPreset::save_data( $data );
+		$this->assertSame( '61px', $merged() );
+		$this->assertSame( 20, $this->ok( 'divi_list_presets', array( 'id' => $first ) )['presets'][0]['priority'] );
 	}
 
 	public function test_edit_from_a_module_replaces_the_style() {
@@ -362,6 +437,10 @@ class PresetToolsTest extends WP_UnitTestCase {
 		$other = $this->create( 'Pill', array( 'module.decoration.spacing.desktop.value.margin.top' => '1px' ), 'divi/button' );
 		$args  = array( 'post_id' => $page, 'base_hash' => hash( 'sha256', self::raw( $page ) ), 'operations' => array( array( 'op' => 'set_preset', 'ref' => '1.1.1.1', 'preset' => $other ) ) );
 		$this->assertStringContainsString( 'divi/text', $this->refuses( 'unknown_preset', 'divi_edit_layout', $args ) );
+		// Editors cannot list presets, so that advice is of no use to them.
+		$text = $this->refuses( 'unknown_preset', 'divi_edit_layout', $args, $this->editor );
+		$this->assertStringNotContainsString( 'divi_list_presets', $text );
+		$this->assertStringContainsString( 'administrator', $text );
 	}
 
 	// ----- missing presets -------------------------------------------------

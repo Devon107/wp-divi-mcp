@@ -24,7 +24,7 @@ final class I18nGetTranslations extends Tool {
 	}
 
 	public function description(): string {
-		return 'Get the language of a post or page and its translations: language (null when none is set) and translations, keyed by language code (see i18n_status), each with id, title, status and link. The group includes the post itself. Translations you may not read (drafts of other authors) are left out.';
+		return 'Get the language of a post or page and its translations: language (null when none is set) and translations, keyed by language code (see i18n_status), each with id, title, status and link. The group includes the post itself. Translations you may not read (drafts of other authors) are left out, and not_shown lists their languages.';
 	}
 
 	public function input_schema(): array {
@@ -60,9 +60,8 @@ final class I18nGetTranslations extends Tool {
 		}
 
 		return array(
-			'id'           => (int) $post->ID,
-			'language'     => $languages->post_language( $post->ID ),
-			'translations' => I18nSupport::group( $languages, $post->ID ),
-		);
+			'id'       => (int) $post->ID,
+			'language' => $languages->post_language( $post->ID ),
+		) + I18nSupport::group_result( $languages, $post->ID );
 	}
 }

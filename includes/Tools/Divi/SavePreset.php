@@ -156,7 +156,11 @@ final class SavePreset extends Tool {
 		if ( $current && $changed && empty( $args['confirm_in_use'] ) ) {
 			$reason = Presets::needs_confirmation( $item['id'] );
 			if ( null !== $reason ) {
-				throw new ToolError( 'Changing preset "' . $name . '" is visible at once: ' . $reason . '. Ask the user, then pass confirm_in_use=true.', 'preset_in_use', array( 'id' => $item['id'] ) );
+				$reason = 'Changing preset "' . $name . '" is visible at once: ' . $reason . '. Ask the user, then pass confirm_in_use=true.';
+				if ( empty( $args['dry_run'] ) ) {
+					throw new ToolError( $reason, 'preset_in_use', array( 'id' => $item['id'] ) );
+				}
+				$warnings[] = $reason;
 			}
 		}
 		$overridden = self::overridden( $item );
@@ -341,7 +345,8 @@ final class SavePreset extends Tool {
 	}
 
 	/**
-	 * Apply set and unset.
+	 * Apply set and unset. What Divi keeps in the preset and is not style stays, also below the
+	 * paths given.
 	 *
 	 * @param array    $attrs    Attributes.
 	 * @param array    $set      {path: value}.
@@ -355,6 +360,10 @@ final class SavePreset extends Tool {
 	private static function change( array $attrs, array $set, array $unset, array $map, array &$warnings ): array {
 		AttrPath::check_list( $set, $unset );
 		$node = json_decode( (string) wp_json_encode( (object) $attrs ) );
+		$kept = array();
+		foreach ( PresetStyle::split( $attrs, $map )['left_out'] as $path ) {
+			$kept[ $path ] = AttrPath::get( $node, $path );
+		}
 		foreach ( $set as $path => $value ) {
 			$path  = (string) $path;
 			$value = LayoutTree::resolve_value( $value, 'set.' . $path );
@@ -369,6 +378,13 @@ final class SavePreset extends Tool {
 		foreach ( AttrPath::last_first( $unset ) as $path ) {
 			if ( ! AttrPath::unset( $node, $path ) ) {
 				$warnings[] = 'the preset has no ' . $path . ' to unset';
+			}
+		}
+		$node = json_decode( (string) wp_json_encode( $node ) ); // The new values can be PHP arrays.
+		foreach ( $kept as $path => $value ) {
+			if ( null === AttrPath::get( $node, $path ) ) {
+				AttrPath::set( $node, $path, $value );
+				$warnings[] = $path . ' is not style, so the preset keeps it';
 			}
 		}
 		return self::arrays( $node );

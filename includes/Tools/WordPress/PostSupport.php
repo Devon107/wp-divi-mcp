@@ -697,14 +697,23 @@ final class PostSupport {
 
 	/**
 	 * Best-effort undo of a create whose follow-up writes failed: move the new
-	 * post to the trash (never a permanent delete).
+	 * post to the trash (never a permanent delete). On a site without a trash it stays as a draft,
+	 * so visitors do not see it.
 	 *
-	 * @param int $post_id Post id.
+	 * @param int  $post_id Post id.
+	 * @param bool $trash   Whether the site has a trash.
 	 * @return void
 	 */
-	public static function discard_created( int $post_id ): void {
-		if ( EMPTY_TRASH_DAYS ) {
+	public static function discard_created( int $post_id, bool $trash = EMPTY_TRASH_DAYS > 0 ): void {
+		if ( $trash ) {
 			wp_trash_post( $post_id );
+		} elseif ( 'draft' !== get_post_status( $post_id ) ) {
+			wp_update_post(
+				array(
+					'ID'          => $post_id,
+					'post_status' => 'draft',
+				)
+			);
 		}
 	}
 }

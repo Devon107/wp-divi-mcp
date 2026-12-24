@@ -222,7 +222,9 @@ the path to set to `wrap`.
 
 ## 5. Errors
 
-Every error leaves the page as it was, and names the operation when one is to blame.
+Every error leaves the page as it was, and names the operation when one is to blame. If the write
+itself fails, images, colors and variables that were already imported stay on the site; the error
+lists them.
 
 | Error | What to do |
 |---|---|
@@ -232,7 +234,7 @@ Every error leaves the page as it was, and names the operation when one is to bl
 | `conflicting_operations` | Two operations concern the same block. Use separate calls |
 | `component_instance` | The block belongs to a component. Edit the original (it affects every page that shows it: ask the user) or `detach` it |
 | `unknown_component` | The site has no published component with that id. See `divi_list_components` |
-| `unknown_preset` | The site has no preset with that id for that module type. See `divi_list_presets` |
+| `unknown_preset` | The site has no preset with that id for that module type. See `divi_list_presets` (administrators only) |
 | `unsupported_content` | Not a Divi 5 page, damaged markup, a nested loop, or a loop over something other than posts |
 | `invalid_layout`, `invalid_argument` | A mistake in `layout`, a path or a field; the message has its place |
 | `validation_failed` (`data.errors`) | The edit would add errors. Errors the page already had do not block; `existing_errors` counts them |

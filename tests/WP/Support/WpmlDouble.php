@@ -6,9 +6,12 @@
  * tested against this double. It implements only the hooks the adapter uses:
  * filters wpml_active_languages, wpml_default_language, wpml_post_language_details,
  * wpml_element_trid, wpml_get_element_translations, wpml_object_id,
- * wpml_is_translated_post_type; action wpml_set_element_language_details.
+ * wpml_is_translated_post_type, wpml_is_translated_taxonomy; action
+ * wpml_set_element_language_details.
  *
- * Languages: en (default) and fr. Post types page and post are translatable.
+ * Languages: en (default) and fr. Post types page and post and the taxonomy category are
+ * translatable. An element is an id with its type (post_page, tax_category), and a group holds one
+ * element per language.
  *
  * @package WPDM
  */
@@ -28,14 +31,15 @@ final class WpmlDouble {
 		'wpml_get_element_translations',
 		'wpml_object_id',
 		'wpml_is_translated_post_type',
+		'wpml_is_translated_taxonomy',
 	);
 
 	const ACTION = 'wpml_set_element_language_details';
 
 	/**
-	 * Element table: element id => {trid, element_type, language_code, source_language_code}.
+	 * Element table: element type and id (post_page:12) => {trid, element_id, element_type, language_code, source_language_code}.
 	 *
-	 * @var array<int,array<string,mixed>>
+	 * @var array<string,array<string,mixed>>
 	 */
 	private static $elements = array();
 
@@ -66,9 +70,10 @@ final class WpmlDouble {
 	 * Callbacks already registered on these hooks are set aside until uninstall(), so the double
 	 * answers alone (Polylang ships a WPML compatibility layer on some of the same hooks).
 	 *
+	 * @param bool $assign Give every saved post the default language, as WPML does with the current one.
 	 * @return void
 	 */
-	public static function install(): void {
+	public static function install( bool $assign = false ): void {
 		self::uninstall();
 		global $wp_filter;
 		foreach ( array_merge( self::FILTERS, array( self::ACTION ) ) as $hook ) {
@@ -87,7 +92,11 @@ final class WpmlDouble {
 		add_filter( 'wpml_get_element_translations', array( self::class, 'element_translations' ), 10, 5 );
 		add_filter( 'wpml_object_id', array( self::class, 'object_id' ), 10, 4 );
 		add_filter( 'wpml_is_translated_post_type', array( self::class, 'is_translated_post_type' ), 10, 2 );
+		add_filter( 'wpml_is_translated_taxonomy', array( self::class, 'is_translated_taxonomy' ), 10, 2 );
 		add_action( self::ACTION, array( self::class, 'set_element_language_details' ), 10, 1 );
+		if ( $assign ) {
+			add_action( 'save_post', array( self::class, 'assign' ) );
+		}
 
 		if ( ! defined( 'ICL_SITEPRESS_VERSION' ) ) {
 			define( 'ICL_SITEPRESS_VERSION', '4.7.0-double' );
@@ -110,12 +119,59 @@ final class WpmlDouble {
 		foreach ( array_merge( self::FILTERS, array( self::ACTION ) ) as $hook ) {
 			unset( $wp_filter[ $hook ] );
 		}
+		remove_action( 'save_post', array( self::class, 'assign' ) );
 		foreach ( self::$stashed as $hook => $callbacks ) {
 			$wp_filter[ $hook ] = $callbacks;
 		}
 		self::$stashed   = array();
 		self::$elements  = array();
 		self::$installed = false;
+	}
+
+	/**
+	 * Key of an element. WPML keeps posts and terms in one table, told apart by their type.
+	 *
+	 * @param int    $id   Element id.
+	 * @param string $type Element type (post_page, tax_category), post type or taxonomy.
+	 * @return string
+	 */
+	private static function key( $id, $type ): string {
+		if ( post_type_exists( $type ) ) {
+			$type = 'post_' . $type;
+		} elseif ( taxonomy_exists( $type ) ) {
+			$type = 'tax_' . $type;
+		}
+		return $type . ':' . (int) $id;
+	}
+
+	/**
+	 * Action save_post: put a translatable post without a language in the default one.
+	 *
+	 * @param int $post_id Post id.
+	 * @return void
+	 */
+	public static function assign( $post_id ): void {
+		$type = (string) get_post_type( $post_id );
+		if ( self::is_translated_post_type( null, $type ) && ! isset( self::$elements[ self::key( $post_id, $type ) ] ) ) {
+			self::set_element_language_details(
+				array(
+					'element_id'    => $post_id,
+					'element_type'  => 'post_' . $type,
+					'language_code' => self::default_language(),
+				)
+			);
+		}
+	}
+
+	/**
+	 * Whether a taxonomy is translated.
+	 *
+	 * @param mixed  $unused   Incoming value.
+	 * @param string $taxonomy Taxonomy.
+	 * @return bool
+	 */
+	public static function is_translated_taxonomy( $unused, $taxonomy = '' ): bool {
+		return 'category' === $taxonomy;
 	}
 
 	/**
@@ -165,7 +221,7 @@ final class WpmlDouble {
 	 * @return array<string,mixed>|\WP_Error
 	 */
 	public static function post_language_details( $unused, $post_id = 0 ) {
-		$row = self::$elements[ (int) $post_id ] ?? null;
+		$row = self::$elements[ self::key( $post_id, (string) get_post_type( $post_id ) ) ] ?? null;
 		if ( null === $row ) {
 			return new \WP_Error( 'missing_language', 'No language set for this post.' );
 		}
@@ -188,7 +244,7 @@ final class WpmlDouble {
 	 * @return int|null
 	 */
 	public static function element_trid( $unused, $element_id = 0, $element_type = 'post_post' ) {
-		$row = self::$elements[ (int) $element_id ] ?? null;
+		$row = self::$elements[ self::key( $element_id, $element_type ) ] ?? null;
 		return null === $row ? null : (int) $row['trid'];
 	}
 
@@ -207,8 +263,9 @@ final class WpmlDouble {
 	 */
 	public static function element_translations( $unused, $trid = 0, $element_type = 'post_post', $skip_empty = false, $all_statuses = false ): array {
 		$out = array();
-		foreach ( self::$elements as $element_id => $row ) {
-			if ( (int) $row['trid'] !== (int) $trid ) {
+		foreach ( self::$elements as $row ) {
+			$element_id = $row['element_id'];
+			if ( (int) $row['trid'] !== (int) $trid || $row['element_type'] !== $element_type ) {
 				continue;
 			}
 			if ( ! $all_statuses && ! is_admin() && ! self::visible_status( (int) $element_id ) ) {
@@ -252,11 +309,11 @@ final class WpmlDouble {
 	 * @return int|null
 	 */
 	public static function object_id( $element_id, $element_type = 'post', $return_original = false, $language_code = null ) {
-		$row = self::$elements[ (int) $element_id ] ?? null;
+		$row = self::$elements[ self::key( $element_id, $element_type ) ] ?? null;
 		if ( null !== $row ) {
-			foreach ( self::$elements as $other_id => $other ) {
+			foreach ( self::$elements as $other ) {
 				if ( $other['trid'] === $row['trid'] && $other['language_code'] === $language_code ) {
-					return (int) $other_id;
+					return $other['element_id'];
 				}
 			}
 		}
@@ -279,6 +336,7 @@ final class WpmlDouble {
 	 *
 	 * @param array<string,mixed> $args element_id, element_type, trid (int|false), language_code, source_language_code.
 	 * @return void
+	 * @throws \LogicException When the group has another element in the language.
 	 */
 	public static function set_element_language_details( $args ): void {
 		$trid = $args['trid'] ?? false;
@@ -287,7 +345,14 @@ final class WpmlDouble {
 		} else {
 			self::$last_trid = max( self::$last_trid, (int) $trid );
 		}
-		self::$elements[ (int) $args['element_id'] ] = array(
+		$key = self::key( $args['element_id'], (string) $args['element_type'] );
+		foreach ( self::$elements as $other_key => $other ) {
+			if ( $other_key !== $key && $other['trid'] === (int) $trid && $other['language_code'] === $args['language_code'] ) {
+				throw new \LogicException( 'Group ' . $trid . ' already has an element in ' . $args['language_code'] . '.' );
+			}
+		}
+		self::$elements[ $key ] = array(
+			'element_id'           => (int) $args['element_id'],
 			'trid'                 => (int) $trid,
 			'element_type'         => (string) $args['element_type'],
 			'language_code'        => (string) $args['language_code'],

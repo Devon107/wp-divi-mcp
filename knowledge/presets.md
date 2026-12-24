@@ -12,8 +12,10 @@ role editor.
 
 - **Look first.** `divi_list_presets` gives the ids. Reuse a preset of the site before creating one.
 - A preset belongs to one module type: a `divi/text` preset does nothing on a `divi/heading`.
-- What wins, from weakest to strongest: the default preset of the type, the presets the module
-  names (the last one wins), the module's own values.
+- What wins, from weakest to strongest: the default preset of the type, only when the module names
+  none; the presets the module names; the module's own values. Among several presets the one with
+  the highest `priority` wins (the list shows it when it is not Divi's default, 10), and with the
+  same priority the last one.
 - **Default presets** also style every module that names none. Changing one affects the whole site.
 - A preset that is the default, or that published content uses, needs `confirm_in_use: true`: the
   change is visible at once. Ask the user first, and say where it is used.
@@ -91,7 +93,8 @@ options of the helper that it also sets; values in `attrs` stay and win over the
 ### Change it
 Take `presets_hash` from `divi_list_presets`. `set` and `unset` change only the paths you give, with
 the same paths and value helpers as `update` in `divi_edit_layout`. `from` with `id` replaces the
-whole style. `dry_run: true` shows the result first.
+whole style. Data in the preset that is not style always stays. `dry_run: true` shows the result
+first, and warns when saving will need `confirm_in_use`.
 
 `divi_save_preset`:
 
@@ -140,7 +143,7 @@ presets and defaults of the backup back, and keeps the presets created later.
 
 | Error | What to do |
 |---|---|
-| `unknown_preset` | No preset with that id, or it is for another module type. List again |
+| `unknown_preset` | No preset with that id, or it is for another module type. List again; an account that cannot list presets has to ask an administrator for the id |
 | `presets_changed` | Someone changed the presets after you listed them. List again and look at the new values |
 | `preset_in_use` | The change would be visible at once. Ask the user, then pass `confirm_in_use: true` |
 | `duplicate_name` | That module type already has a preset with this name. Change it, or use another name |

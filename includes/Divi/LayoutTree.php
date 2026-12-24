@@ -559,6 +559,12 @@ class LayoutTree {
 		$values = $this->resolve_args( $args, "{$ppath}.args" );
 		$method = new \ReflectionMethod( Patterns::class, $name );
 		$result = self::invoke( $method, self::bind( $method, $values, "{$ppath}.args", $name, $theme ), $ppath );
+		$align  = $values['align'] ?? 'left';
+		if ( 'section_header' === $name && 'left' !== $align && 2 === count( $result[0]->children ) ) {
+			// patterns.py leaves the small label on the left, and Patterns has to match it.
+			$label        = $result[0]->children[0];
+			$label->attrs = D5::merge( $label->attrs, array( 'module' => array( 'advanced' => array( 'text' => array( 'text' => D5::rv( array( 'orientation' => $align ) ) ) ) ) ) );
+		}
 		return is_array( $result ) ? $result : array( $result );
 	}
 

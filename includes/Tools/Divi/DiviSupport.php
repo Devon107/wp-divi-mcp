@@ -261,6 +261,7 @@ final class DiviSupport {
 		$report   = $resolved['report'];
 
 		self::check_published( $post, (bool) $opts['confirm_published'] );
+		Components::check_new( $content, self::stored( $post->ID ) );
 		foreach ( Components::language_warnings( $post->ID, $content ) as $warning ) {
 			$report->warn( $warning );
 		}

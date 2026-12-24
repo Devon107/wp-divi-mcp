@@ -57,16 +57,18 @@ final class ListComponents extends Tool {
 		PostSupport::bind_user( $ctx );
 		$args = PostSupport::validate( $this->input_schema(), $args );
 		Components::check_can_use();
-		$usage = Components::usage();
-		$out   = array();
+		$out = array();
 		if ( isset( $args['id'] ) ) {
 			$found = Components::find( $args['id'] );
 			if ( ! $found ) {
 				throw self::unknown( $args['id'] );
 			}
+			$usage = Components::usage( array( $found ) );
 			$out[] = self::row( $found, $usage ) + self::detail( $found, $usage[ $found['id'] ] ?? array() );
 		} else {
-			foreach ( Components::all() as $found ) {
+			$all   = Components::all();
+			$usage = Components::usage( $all );
+			foreach ( $all as $found ) {
 				if ( ! isset( $args['type'] ) || $found['type'] === $args['type'] ) {
 					$out[] = self::row( $found, $usage );
 				}

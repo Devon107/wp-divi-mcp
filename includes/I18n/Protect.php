@@ -3,7 +3,8 @@
  * Protected parts of translatable HTML: the bytes a translation must never touch.
  *
  * Protected parts are, in document order: `<script…>…</script>`, `<style…>…</style>`,
- * shortcodes `[name …]` / `[/name]`, HTML comments `<!-- … -->` and `<?php … ?>`. mask()
+ * shortcodes `[name …]` / `[/name]`, HTML comments `<!-- … -->`, `<?php … ?>` and Divi's dynamic
+ * values `$variable(…)$`. mask()
  * replaces each one with a numbered marker ⟦n⟧ (U+27E6, n, U+27E7; n from 1), so only the text
  * between tags is translated, and unmask() restores the originals byte for byte. Text that
  * already looks like a marker is itself protected, so a round trip is always exact.
@@ -31,6 +32,11 @@ final class Protect {
 	const MARKER_RE = '/\xE2\x9F\xA6(\d+)\xE2\x9F\xA7/';
 
 	/**
+	 * Attributes a translation may change: prose, and where a link goes.
+	 */
+	const FREE_ATTRIBUTES = array( 'alt', 'title', 'aria-label', 'placeholder', 'href', 'hreflang', 'lang', 'dir' );
+
+	/**
 	 * Replace the protected parts with ⟦1⟧…⟦n⟧.
 	 *
 	 * @param string $html HTML.
@@ -42,7 +48,7 @@ final class Protect {
 		$n     = strlen( $html );
 		$pos   = 0;
 		while ( $pos < $n ) {
-			$at = $pos + strcspn( $html, "<[\xE2", $pos );
+			$at = $pos + strcspn( $html, "<[$\xE2", $pos );
 			if ( $at >= $n ) {
 				$text .= substr( $html, $pos );
 				break;
@@ -115,16 +121,58 @@ final class Protect {
 	}
 
 	/**
+	 * Whether a translation keeps the source's markup: the same sequence of tag names, and tags
+	 * with the same attributes except FREE_ATTRIBUTES. Two tags of the same name may change
+	 * places, as words do between languages.
+	 *
+	 * @param string $html   Translation (masked).
+	 * @param string $source Source (masked).
+	 * @return bool
+	 */
+	public static function same_markup( string $html, string $source ): bool {
+		return self::tags( $html ) === self::tags( $source ) && self::attributes( $html ) === self::attributes( $source );
+	}
+
+	/**
+	 * Every opening tag with its fixed attributes, sorted, in one spelling (quotes, case, entities).
+	 *
+	 * @param string $html HTML.
+	 * @return string[]
+	 */
+	private static function attributes( string $html ): array {
+		preg_match_all( '/<([A-Za-z][A-Za-z0-9:-]*+)([^>]*+)>/', $html, $m, PREG_SET_ORDER );
+		$out = array();
+		foreach ( $m as $tag ) {
+			preg_match_all( '/([^\s"\'>\/=]++)(?:\s*=\s*(?:"([^"]*)"|\'([^\']*)\'|([^\s"\'>]+)))?/', $tag[2], $found, PREG_SET_ORDER );
+			$list = array();
+			foreach ( $found as $a ) {
+				$name = strtolower( $a[1] );
+				if ( ! in_array( $name, self::FREE_ATTRIBUTES, true ) ) {
+					$list[] = $name . '=' . html_entity_decode( implode( '', array_slice( $a, 2 ) ), ENT_QUOTES | ENT_HTML5, 'UTF-8' );
+				}
+			}
+			sort( $list );
+			$out[] = strtolower( $tag[1] ) . "\n" . implode( "\n", $list );
+		}
+		sort( $out );
+		return $out;
+	}
+
+	/**
 	 * End offset of the protected part starting at $at, or null when none starts there.
 	 *
 	 * @param string $s  Text.
-	 * @param int    $at Offset of "<", "[" or a 0xE2 byte.
+	 * @param int    $at Offset of "<", "[", "$" or a 0xE2 byte.
 	 * @return int|null
 	 */
 	private static function part_end( $s, $at ) {
 		$n = strlen( $s );
 		if ( '[' === $s[ $at ] ) {
 			return preg_match( '/\G\[\/?[A-Za-z_][\w-]*+(?=[\s\]\/])[^\[\]]*+\]/', $s, $m, 0, $at ) ? $at + strlen( $m[0] ) : null;
+		}
+		if ( '$' === $s[ $at ] ) {
+			$close = 0 === substr_compare( $s, '$variable(', $at, 10 ) ? strpos( $s, ')$', $at + 10 ) : false;
+			return false === $close ? null : $close + 2;
 		}
 		if ( "\xE2" === $s[ $at ] ) {
 			return preg_match( '/\G\xE2\x9F\xA6\d+\xE2\x9F\xA7/', $s, $m, 0, $at ) ? $at + strlen( $m[0] ) : null;

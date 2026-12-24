@@ -584,4 +584,80 @@ class SegmentsTest extends TestCase {
 		$this->assertSame( array( 'b0.ld1.headline' ), $out['fallbacks'] );
 		$this->assertSame( $page, $out['content'] );
 	}
+
+	/**
+	 * @param array $value Desktop innerContent of a divi/text, or null for none.
+	 * @param array $attributes Breakpoint => custom attributes.
+	 * @return string
+	 */
+	private static function block( $value, array $attributes = array() ) {
+		$attrs = array( 'content' => array( 'innerContent' => array( 'desktop' => array( 'value' => $value ) ) ) );
+		foreach ( $attributes as $bp => $list ) {
+			$attrs['module']['decoration']['attributes'][ $bp ]['value']['attributes'] = $list;
+		}
+		return '<!-- wp:divi/text ' . \WPDM\Divi\D5::encode_attrs( json_decode( json_encode( $attrs ) ) ) . ' /-->';
+	}
+
+	public function test_variables_inside_prose_are_protected() {
+		$link   = '$variable({"type":"content","value":{"name":"post_link_url_page","settings":{"post_id":"67"}}})$';
+		$source = self::block( $link . ' or ' . $link );
+		$ids    = self::by_id( Segments::extract( $source ) );
+		$this->assertSame( '⟦1⟧ or ⟦2⟧', $ids['b0.content']['text'] );
+
+		$posts = static function ( $id ) {
+			return $id + 100;
+		};
+		$out   = Segments::apply( $source, array( 'b0.content' => '⟦1⟧ ou ⟦2⟧' ), array(), null, $posts );
+		$new   = str_replace( '"67"', '"167"', $link );
+		$this->assertSame( $new . ' ou ' . $new, self::attrs_of( $out['content'], 0 )['content']['innerContent']['desktop']['value'] );
+		$this->assertSame( array(), Segments::extract( self::block( $link . ' ' . $link ) )['segments'], 'Nothing to translate.' );
+	}
+
+	public function test_changed_attributes_fall_back() {
+		$source = self::block( '<p class="lead">Hi</p>' );
+		$out    = Segments::apply( $source, array( 'b0.content' => '<p class="other">Salut</p>' ) );
+		$this->assertSame( array( 'b0.content' ), $out['fallbacks'] );
+		$this->assertSame( $source, $out['content'] );
+	}
+
+	public function test_file_names_are_not_segments() {
+		foreach ( array( 'IMG_1234.JPG', 'hero-bg.webp', 'plan.pdf' ) as $name ) {
+			$this->assertSame( array(), Segments::extract( self::block( $name ) )['segments'], $name );
+		}
+		foreach ( array( 'Read plan.pdf', 'check-in', 'Example.com' ) as $text ) {
+			$this->assertCount( 1, Segments::extract( self::block( $text ) )['segments'], $text );
+		}
+	}
+
+	public function test_custom_attributes_without_id_match_by_name() {
+		$alt    = array( 'name' => 'alt', 'value' => 'A dog' );
+		$title  = array( 'name' => 'title', 'value' => 'Dogs' );
+		$source = self::block( '1', array( 'desktop' => array( $title, $alt ), 'tablet' => array( $alt ) ) );
+		$this->assertSame( array( 'b0.attr.0', 'b0.attr.1' ), array_column( Segments::extract( $source )['segments'], 'id' ) );
+		$out  = Segments::apply( $source, array( 'b0.attr.1' => 'Un chien' ) );
+		$list = self::attrs_of( $out['content'], 0 )['module']['decoration']['attributes'];
+		$this->assertSame( 'Un chien', $list['desktop']['value']['attributes'][1]['value'] );
+		$this->assertSame( 'Un chien', $list['tablet']['value']['attributes'][0]['value'] );
+	}
+
+	public function test_code_with_only_escaped_characters_is_safe() {
+		$filter = static function ( $s ) {
+			return str_replace( array( '&', 'x > y', '<iframe></iframe>' ), array( '&amp;', 'x &gt; y', '' ), $s );
+		};
+		$unsafe = static function ( $html ) use ( $filter ) {
+			return Segments::has_unsafe_markup( str_replace( 'divi/text', 'divi/code', self::block( $html ) ), $filter );
+		};
+		$this->assertFalse( $unsafe( '<p>Tom & Jerry, x > y</p>' ) );
+		$this->assertTrue( $unsafe( '<p>Map</p><iframe></iframe>' ) );
+		$this->assertTrue( $unsafe( '.x > y { color: red }' ), 'Escaping breaks CSS.' );
+	}
+
+	public function test_lost_tags() {
+		$filter  = static function ( $s ) {
+			return str_replace( '<iframe src="/m/"></iframe>', '', $s );
+		};
+		$content = self::block( '<p>Map</p><iframe src="/m/"></iframe>' ) . '<iframe src="/m/"></iframe>';
+		$this->assertSame( array( 'iframe' ), Segments::lost_tags( $content, $filter ) );
+		$this->assertSame( array(), Segments::lost_tags( self::block( '<p>Map</p>' ), $filter ) );
+	}
 }

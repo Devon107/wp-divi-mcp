@@ -44,7 +44,9 @@ pass `include_content: true`; use `get_post` with `include_content: false` when 
 `date` sets the publication date with any status: past = backdate, future + publish = scheduled.
 Yoast SEO (when active): `seo_get` / `seo_update` read and set the SEO title and meta description of a post or page; empty resets to Yoast's template; Yoast variables like `%%title%%` work.
 Translating (Polylang or WPML active): `i18n_status` (language codes) → `i18n_extract {id, target_language}` →
-translate every segment, keeping its HTML tags and every `⟦n⟧` marker exactly once (they protect code) →
+translate every segment, keeping its HTML tags, their attributes and every `⟦n⟧` marker exactly once
+(they protect code and dynamic values; only alt, title, aria-label, placeholder, href, hreflang, lang and
+dir may change, otherwise the segment stays in the source language, with a warning) →
 ONE `i18n_create_translation` call with the same `source_hash` and every `{segment id: translation}` → review
 the draft it returns (same design, linked to the source; read `warnings` and `created_global_modules`).
 JSON-LD scripts in code modules give `b<n>.ld<k>.<path>` text segments (headline, description, name...);

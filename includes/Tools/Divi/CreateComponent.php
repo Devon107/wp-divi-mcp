@@ -188,9 +188,9 @@ final class CreateComponent extends Tool {
 		if ( '' === $name ) {
 			throw new ToolError( 'name is empty.', 'invalid_argument' );
 		}
-		foreach ( Components::all() as $other ) {
-			if ( mb_strtolower( trim( $other['title'] ) ) === mb_strtolower( $name ) ) {
-				throw new ToolError( 'Component ' . $other['id'] . ' already has the name "' . $other['title'] . '". Use that one, or choose another name.', 'duplicate_name', array( 'id' => $other['id'] ) );
+		foreach ( Components::titles() as $id => $title ) {
+			if ( mb_strtolower( trim( $title ) ) === mb_strtolower( $name ) ) {
+				throw new ToolError( 'Component ' . $id . ' already has the name "' . $title . '". Use that one, or choose another name.', 'duplicate_name', array( 'id' => $id ) );
 			}
 		}
 		return $name;

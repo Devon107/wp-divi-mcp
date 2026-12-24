@@ -22,7 +22,8 @@
  *   `inLanguage` to the target language and maps the site's own URLs with $link_map.
  *
  * `html` segments are masked with Protect (⟦n⟧ markers). A translation of a segment is used
- * only when it keeps every marker exactly once and the same tag-name sequence as the source;
+ * only when it keeps every marker exactly once and the source's tags and attributes
+ * (Protect::same_markup());
  * otherwise the source text stays and the id is reported in `fallbacks`.
  *
  * Pure PHP, no WordPress or language-plugin dependency.
@@ -263,7 +264,8 @@ final class Segments {
 	/**
 	 * Whether sanitize() with this filter would damage the content's markup: a <script>, <style>
 	 * or <svg> tag in any block attribute string or in the HTML between blocks, or a divi/code
-	 * block with a string the filter changes (an iframe, a form...).
+	 * block with a string the filter changes (an iframe, a form...). HTML in which the filter only
+	 * escapes a loose & or > means the same, so it is not damage.
 	 *
 	 * @param string   $content Content.
 	 * @param callable $filter  fn(string): string, the filter sanitize() would run.
@@ -290,7 +292,7 @@ final class Segments {
 			self::filter_strings(
 				$attrs,
 				static function ( $s ) use ( $tag, $code, $filter, &$found ) {
-					if ( ! $found && ( preg_match( $tag, $s ) || ( $code && (string) $filter( $s ) !== $s ) ) ) {
+					if ( ! $found && ( preg_match( $tag, $s ) || ( $code && self::damages( $s, (string) $filter( $s ) ) ) ) ) {
 						$found = true;
 					}
 					return $s;
@@ -302,6 +304,54 @@ final class Segments {
 			}
 		}
 		return (bool) preg_match( $tag, substr( $content, $prev ) );
+	}
+
+	/**
+	 * Whether a filtered string lost something. In text without tags (CSS, for example) an escaped
+	 * character counts.
+	 *
+	 * @param string $old Original.
+	 * @param string $new Filtered.
+	 * @return bool
+	 */
+	private static function damages( $old, $new ) {
+		if ( $new === $old || false === strpos( $old, '<' ) ) {
+			return $new !== $old;
+		}
+		$plain = static function ( $s ) {
+			return str_replace( array( '&gt;', '&amp;' ), array( '>', '&' ), $s );
+		};
+		return $plain( $new ) !== $plain( $old );
+	}
+
+	/**
+	 * Names of the tags that sanitize() with this filter would take out of the content.
+	 *
+	 * @param string   $content Content.
+	 * @param callable $filter  fn(string): string, the filter sanitize() would run.
+	 * @return string[]
+	 */
+	public static function lost_tags( string $content, callable $filter ): array {
+		$lost  = array();
+		$check = static function ( $s ) use ( $filter, &$lost ) {
+			if ( false !== strpos( $s, '<' ) ) {
+				foreach ( array_diff( Protect::tags( $s ), Protect::tags( (string) $filter( $s ) ) ) as $tag ) {
+					$lost[ ltrim( $tag, '/' ) ] = true;
+				}
+			}
+			return $s;
+		};
+		$prev  = 0;
+		$dirty = false;
+		foreach ( BlockScanner::scan( $content ) as $b ) {
+			$check( substr( $content, $prev, $b['start'] - $prev ) );
+			$prev = $b['end'];
+			if ( ! $b['closer'] ) {
+				self::filter_strings( self::decode( $b['raw'] ), $check, $dirty );
+			}
+		}
+		$check( substr( $content, $prev ) );
+		return array_map( 'strval', array_keys( $lost ) );
 	}
 
 	/**
@@ -772,7 +822,8 @@ final class Segments {
 	 * legacy top-level copy module.decoration.attributes.attributes[]. Ids are
 	 * `b<n>.attr.<entry id>` (the entry index when it has no id), plus `.<bp>` for other
 	 * breakpoints and `.legacy` for the legacy copy when they differ from desktop; equal
-	 * values are filled by the desktop translation.
+	 * values are filled by the desktop translation. Entries without an id are matched with
+	 * desktop by name, because their index can differ.
 	 *
 	 * @param array     $st    State.
 	 * @param int       $i     Scan index.
@@ -799,8 +850,9 @@ final class Segments {
 		if ( isset( $node->attributes ) && is_array( $node->attributes ) ) {
 			$lists['legacy'] = array( array_merge( $base, array( 'attributes' ) ), $node->attributes );
 		}
-		$desktop = array(); // entry key => [segment index, desktop value].
+		$desktop = array(); // entry id, or name and occurrence => [segment index, desktop value].
 		foreach ( $lists as $suffix => $list ) {
+			$seen = array(); // Name => entries without an id so far.
 			foreach ( $list[1] as $k => $entry ) {
 				if ( ! is_object( $entry ) || ! isset( $entry->name, $entry->value ) || ! is_string( $entry->name ) || ! is_string( $entry->value ) ) {
 					continue;
@@ -809,10 +861,16 @@ final class Segments {
 				if ( ! in_array( $name, self::PROSE_ATTRIBUTES, true ) ) {
 					continue;
 				}
-				$key  = isset( $entry->id ) && is_scalar( $entry->id ) && '' !== (string) $entry->id ? (string) $entry->id : (string) $k;
+				$has_id = isset( $entry->id ) && is_scalar( $entry->id ) && '' !== (string) $entry->id;
+				$key    = $has_id ? (string) $entry->id : (string) $k;
+				$match  = 'id ' . $key;
+				if ( ! $has_id ) {
+					$seen[ $name ] = ( $seen[ $name ] ?? 0 ) + 1;
+					$match         = $name . ' ' . $seen[ $name ];
+				}
 				$path = array_merge( $list[0], array( $k, 'value' ) );
-				if ( 'desktop' !== $suffix && isset( $desktop[ $key ] ) && $desktop[ $key ][1] === $entry->value ) {
-					$st['segments'][ $desktop[ $key ][0] ]['fills'][] = $path;
+				if ( 'desktop' !== $suffix && isset( $desktop[ $match ] ) && $desktop[ $match ][1] === $entry->value ) {
+					$st['segments'][ $desktop[ $match ][0] ]['fills'][] = $path;
 					continue;
 				}
 				if ( self::skip( $entry->value ) ) {
@@ -835,7 +893,7 @@ final class Segments {
 					'fills'   => array(),
 				);
 				if ( 'desktop' === $suffix ) {
-					$desktop[ $key ] = array( count( $st['segments'] ) - 1, $entry->value );
+					$desktop[ $match ] = array( count( $st['segments'] ) - 1, $entry->value );
 				}
 			}
 		}
@@ -897,8 +955,8 @@ final class Segments {
 	}
 
 	/**
-	 * Values that are not prose: empty or whitespace only, a URL, a number, a color, or a
-	 * Divi variable reference.
+	 * Values that are not prose: empty or whitespace only, a URL, a file name, a number, a color,
+	 * or a Divi variable reference.
 	 *
 	 * @param string $text Value.
 	 * @return bool
@@ -908,7 +966,10 @@ final class Segments {
 		if ( '' === $t ) {
 			return true;
 		}
-		if ( preg_match( '/^\$variable\(.*\)\$$/s', $t ) ) {
+		if ( preg_match( '/^\$variable\((?:(?!\)\$).)*+\)\$$/s', $t ) ) {
+			return true;
+		}
+		if ( preg_match( '/^[^\s<>]+\.(?:jpe?g|png|gif|webp|avif|svg|ico|pdf|zip|docx?|xlsx?|pptx?|mp[34]|webm|mov)$/i', $t ) ) {
 			return true;
 		}
 		if ( ! preg_match( '/\s/', $t ) && preg_match( '#^(?:[a-z][a-z0-9+.-]*://|//|/|\#|\?|mailto:|tel:|sms:|www\.)#i', $t ) ) {
@@ -980,12 +1041,16 @@ final class Segments {
 			return null;
 		}
 		$tr = (string) $tr;
-		if ( '' === self::trim_ws( $tr ) || Protect::tags( $tr ) !== Protect::tags( $seg['text'] ) ) {
+		if ( '' === self::trim_ws( $tr ) || ! Protect::same_markup( $tr, $seg['text'] ) ) {
 			return null;
 		}
 		if ( 'html' === $seg['kind'] ) {
 			$tr = self::map_hrefs( $tr, $link_map );
-			$tr = self::map_posts( $tr, $post_map );
+			foreach ( $seg['parts'] as $n => $part ) {
+				if ( 0 === strpos( $part, '$variable(' ) ) {
+					$seg['parts'][ $n ] = self::map_posts( $part, $post_map );
+				}
+			}
 		}
 		$out = Protect::unmask( $tr, $seg['parts'] );
 		if ( null !== $out && null !== $filter ) {

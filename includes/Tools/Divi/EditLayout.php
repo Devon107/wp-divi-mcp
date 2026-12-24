@@ -167,10 +167,22 @@ final class EditLayout extends Tool {
 			$operations = self::resolve( $editor, BlockIndex::parse( $before ), $args['operations'], $envelope, $images, $notes, $tracked );
 			$edit       = $editor->apply( $operations );
 		} catch ( EditError $e ) {
-			throw new ToolError( $e->getMessage(), $e->error_code(), $e->data() );
+			$message = $e->getMessage();
+			if ( 'unknown_preset' === $e->error_code() && ! current_user_can( 'edit_theme_options' ) ) {
+				$message = preg_replace( '/divi_list_presets.*$/s', 'Your account cannot list the presets: ask an administrator for the id.', $message );
+			}
+			throw new ToolError( $message, $e->error_code(), $e->data() );
 		}
 		LayoutInput::check_size( $edit['content'] );
 		Components::check_original( $post, $edit['content'] );
+		if ( in_array( 'detach', array_column( $args['operations'], 'op' ), true ) ) {
+			Components::check_can_use();
+		}
+		foreach ( $operations as $op ) {
+			if ( 'insert' === $op['op'] ) {
+				Components::check_new( $op['markup'] ); // One more of a component also needs it.
+			}
+		}
 
 		$checked  = self::validate( $before, $edit['content'], $envelope, $is_original );
 		$warnings = array_merge( $notes, $edit['warnings'], $checked['warnings'], Components::language_warnings( $post->ID, $edit['content'], $before ) );

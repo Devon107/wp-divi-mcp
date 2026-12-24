@@ -1053,4 +1053,116 @@ class I18nTranslateTest extends WP_UnitTestCase {
 		$this->assertStringNotContainsString( 'Ligne 1', get_post_field( 'post_content', $result['id'], 'raw' ), 'Translations staged for an older version are not used.' );
 		$this->assertStringContainsString( 'No translation for', self::warnings_text( $result ) );
 	}
+
+	// ----- nested global modules, races, limits of the account ----------------
+
+	/**
+	 * A library item whose row shows another one.
+	 */
+	private function nested_library( string $title, int $inner ): int {
+		$ref = '<!-- wp:divi/global-layout {"globalModule":"' . $inner . '","blockName":"divi/section"} --><!-- /wp:divi/global-layout -->';
+		$id  = $this->insert(
+			array(
+				'post_type'    => 'et_pb_layout',
+				'post_title'   => $title,
+				'post_content' => str_replace( array( 'Texte de pied de page', '<!-- /wp:divi/column -->' ), array( $title . ' text', $ref . '<!-- /wp:divi/column -->' ), self::fixture( 'global-91-fr.html' ) ),
+			)
+		);
+		$this->languages()->set_language( $id, 'en' );
+		return $id;
+	}
+
+	public function test_nested_global_modules_are_translated() {
+		$outer = $this->nested_library( 'Outer', $this->library );
+		$page  = $this->page( 'Home', array( 'post_content' => str_replace( '"' . $this->library . '"', '"' . $outer . '"', $this->source_content() ) ) );
+		$this->languages()->set_language( $page, 'en' );
+
+		$ex = $this->extract( $page );
+		$this->assertEqualsCanonicalizing( array( $this->library, $outer ), array_column( $ex['global_modules'], 'id' ) );
+		$out = $this->create( $page, $ex );
+		$new = array_column( $out['created_global_modules'], 'new_id', 'source_id' );
+		$this->assertCount( 2, $new );
+		$this->assertStringContainsString( '"globalModule":"' . $new[ $this->library ] . '"', get_post_field( 'post_content', $new[ $outer ], 'raw' ) );
+		$content = get_post_field( 'post_content', $out['id'], 'raw' );
+		$this->assertStringContainsString( '"globalModule":"' . $new[ $outer ] . '"', $content );
+		$this->assertStringContainsString( '"globalModule":"' . $new[ $this->library ] . '"', $content );
+		$this->assertStringNotContainsString( '"globalModule":"' . $this->library . '"', $content );
+	}
+
+	public function test_global_modules_in_a_circle_do_not_hang() {
+		$outer = $this->nested_library( 'Outer', $this->library );
+		$inner = $this->nested_library( 'Inner', $outer );
+		wp_update_post( wp_slash( array( 'ID' => $outer, 'post_content' => str_replace( '"' . $this->library . '"', '"' . $inner . '"', get_post( $outer )->post_content ) ) ) );
+		$page = $this->page( 'Home', array( 'post_content' => str_replace( '"' . $this->library . '"', '"' . $outer . '"', $this->source_content() ) ) );
+		$this->languages()->set_language( $page, 'en' );
+		$this->assertCount( 2, $this->create( $page, $this->extract( $page ) )['created_global_modules'] );
+	}
+
+	public function test_created_library_item_changes_only_its_text() {
+		$id  = $this->source();
+		$out = $this->create( $id, $this->extract( $id ) );
+		$new = get_post_field( 'post_content', $out['created_global_modules'][0]['new_id'], 'raw' );
+		$this->assertSame( get_post_field( 'post_content', $this->library, 'raw' ), str_replace( 'FR ', '', $new ) );
+	}
+
+	public function test_translation_created_meanwhile_is_a_conflict() {
+		$l    = $this->languages();
+		$id   = $this->page( 'Home', array( 'post_content' => '<p>Hi</p>' ) );
+		$fr   = $this->page( 'Accueil' );
+		$l->set_language( $id, 'en' );
+		$ex   = $this->extract( $id );
+		$race = static function () use ( $l, $id, $fr ) {
+			if ( null === $l->translation_of( $id, 'fr' ) ) {
+				$l->link( $id, $fr, 'fr' );
+			}
+		};
+		add_action( 'save_post_page', $race );
+		$e = $this->error( $this->admin, 'i18n_create_translation', array( 'source_id' => $id, 'target_language' => 'fr', 'source_hash' => $ex['source_hash'], 'segments' => array() ) );
+		remove_action( 'save_post_page', $race );
+		$this->assertSame( 'conflict', $e->error_code() );
+		$this->assertSame( $fr, $l->translation_of( $id, 'fr' ) );
+	}
+
+	public function test_old_content_of_divi_is_not_copied() {
+		$id = $this->source();
+		update_post_meta( $id, '_et_pb_old_content', 'before Divi' );
+		$out = $this->create( $id, $this->extract( $id ) );
+		$this->assertFalse( metadata_exists( 'post', $out['id'], '_et_pb_old_content' ) );
+	}
+
+	public function test_pages_using_counts_every_form_of_the_id() {
+		$l = $this->languages();
+		foreach ( array( '"globalModule":"%d"', '"globalModule":%d', '"globalModule": "%d"', '"globalModule":"%d9"' ) as $i => $form ) {
+			$other = $this->page( 'Autre ' . $i, array( 'post_content' => '<!-- wp:divi/global-layout {' . sprintf( $form, $this->library ) . ',"blockName":"divi/section"} /-->' ) );
+			$l->set_language( $other, 'fr' );
+		}
+		$id = $this->source();
+		$this->assertSame( 3, $this->create( $id, $this->extract( $id ) )['created_global_modules'][0]['used_in_pages_count'] );
+	}
+
+	public function test_untranslatable_type_is_refused() {
+		register_post_type( 'wpdm_book', array( 'public' => true, 'label' => 'Books' ) );
+		$id   = $this->insert( array( 'post_type' => 'wpdm_book', 'post_title' => 'Book' ) );
+		$args = array( 'source_id' => $id, 'target_language' => 'fr', 'source_hash' => 'x', 'segments' => array() );
+		$errors = array(
+			$this->error( $this->admin, 'i18n_extract', array( 'id' => $id, 'target_language' => 'fr' ) ),
+			$this->error( $this->admin, 'i18n_create_translation', $args ),
+		);
+		unregister_post_type( 'wpdm_book' );
+		foreach ( $errors as $e ) {
+			$this->assertSame( 'invalid_argument', $e->error_code() );
+			$this->assertStringContainsString( 'wpdm_book', $e->getMessage() );
+		}
+	}
+
+	public function test_warns_about_tags_the_account_loses() {
+		$text = str_replace( 'divi/code', 'divi/text', self::code_block( '<p>Map</p><iframe src="https://maps.example.com/"></iframe>' ) );
+		$id   = $this->insert( array( 'post_type' => 'post', 'post_title' => 'Map', 'post_author' => $this->author, 'post_content' => $text ) );
+		$this->languages()->set_language( $id, 'en' );
+		$ex = $this->extract( $id, $this->author );
+		$this->assertStringContainsString( '<iframe>', self::warnings_text( $ex ) );
+		$this->assertStringNotContainsString( '<iframe>', self::warnings_text( $this->extract( $id ) ), 'an administrator keeps it' );
+		$out = $this->create( $id, $ex, null, $this->author );
+		$this->assertStringContainsString( '<iframe>', self::warnings_text( $out ) );
+	}
 }

@@ -12,6 +12,7 @@ use WPDM\Mcp\Context;
 use WPDM\Mcp\Registry;
 use WPDM\Mcp\Server;
 use WPDM\Mcp\ToolError;
+use WPDM\Tools\I18n\I18nSupport;
 use WPDM\Tools\I18n\Registrar;
 
 /**
@@ -439,6 +440,34 @@ class I18nToolsTest extends WP_UnitTestCase {
 		$this->assertSame( 'not_found', $this->error_code( $this->admin, 'i18n_link_translation', array( 'source_id' => 99999999, 'translation_id' => $en ) ) );
 	}
 
+	public function test_link_names_languages_it_cannot_show() {
+		$l  = $this->languages();
+		$en = $this->page( 'Mine', array( 'post_author' => $this->author, 'post_type' => 'post' ) );
+		$fr = $this->page( 'Theirs', array( 'post_author' => $this->author2, 'post_type' => 'post', 'post_status' => 'draft' ) );
+		$l->set_language( $en, 'en' );
+		$l->link( $en, $fr, 'fr' );
+		wp_set_current_user( $this->author );
+		$this->assertSame( array( 'fr' ), I18nSupport::hidden( $l, $en ) );
+		$data = $this->ok( $this->author, 'i18n_get_translations', array( 'id' => $en ) );
+		$this->assertSame( array( 'fr' ), $data['not_shown'] );
+		$this->assertArrayNotHasKey( 'not_shown', $this->ok( $this->admin, 'i18n_get_translations', array( 'id' => $en ) ) );
+	}
+
+	public function test_set_language_changes_an_unlinked_post() {
+		$id = $this->page();
+		foreach ( array( 'en', 'fr' ) as $code ) {
+			$this->ok( $this->admin, 'i18n_set_language', array( 'id' => $id, 'language' => $code ) );
+			$this->assertSame( array( $code => $id ), $this->languages()->translations( $id ) );
+		}
+	}
+
+	public function test_status_warns_when_wpml_is_active_too() {
+		$this->assertArrayNotHasKey( 'warnings', $this->ok( $this->admin, 'i18n_status' ) );
+		add_filter( 'wpdm_wpml_active', '__return_true' );
+		$data = $this->ok( $this->admin, 'i18n_status' );
+		$this->assertSame( 'polylang', $data['plugin'] );
+		$this->assertStringContainsString( 'WPML', $data['warnings'][0] );
+	}
 	// ----- read-only and arguments -------------------------------------------
 
 	public function test_write_tools_blocked_read_only() {

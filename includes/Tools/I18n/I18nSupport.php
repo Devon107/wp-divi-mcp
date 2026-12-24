@@ -111,5 +111,32 @@ final class I18nSupport {
 		return array() === $out ? new \stdClass() : $out;
 	}
 
+	/**
+	 * Languages of the group that group() leaves out because the current user may not read them.
+	 *
+	 * @param Languages $languages Language adapter.
+	 * @param int       $id        Any post of the group.
+	 * @return string[]
+	 */
+	public static function hidden( Languages $languages, int $id ): array {
+		return array_map( 'strval', array_keys( array_diff_key( $languages->translations( $id ), (array) self::group( $languages, $id ) ) ) );
+	}
+
+	/**
+	 * group() and hidden() as tools return them.
+	 *
+	 * @param Languages $languages Language adapter.
+	 * @param int       $id        Any post of the group.
+	 * @return array{translations: array|\stdClass, not_shown?: string[]}
+	 */
+	public static function group_result( Languages $languages, int $id ): array {
+		$out    = array( 'translations' => self::group( $languages, $id ) );
+		$hidden = self::hidden( $languages, $id );
+		if ( $hidden ) {
+			$out['not_shown'] = $hidden;
+		}
+		return $out;
+	}
+
 	private function __construct() {}
 }

@@ -79,12 +79,27 @@ final class Components {
 	 * @return array[] As find() returns them.
 	 */
 	public static function all(): array {
-		$ids = get_posts(
+		return array_values( array_filter( array_map( array( self::class, 'find' ), wp_list_pluck( self::posts(), 'ID' ) ) ) );
+	}
+
+	/**
+	 * Titles of all of them, without parsing their content.
+	 *
+	 * @return array<int, string> Id => title.
+	 */
+	public static function titles(): array {
+		return wp_list_pluck( self::posts(), 'post_title', 'ID' );
+	}
+
+	/**
+	 * @return \WP_Post[] By title.
+	 */
+	private static function posts(): array {
+		return get_posts(
 			array(
 				'post_type'        => self::POST_TYPE,
 				'post_status'      => array( 'publish', 'future', 'draft', 'pending', 'private' ),
 				'numberposts'      => -1,
-				'fields'           => 'ids',
 				'orderby'          => array(
 					'title' => 'ASC',
 					'ID'    => 'ASC',
@@ -100,7 +115,6 @@ final class Components {
 				),
 			)
 		);
-		return array_values( array_filter( array_map( array( self::class, 'find' ), $ids ) ) );
 	}
 
 	/**
@@ -125,12 +139,13 @@ final class Components {
 	/**
 	 * Posts that use each component.
 	 *
+	 * @param array[] $known Components already read, as find() returns them.
 	 * @return array<int, array[]> Component id => list of {id, title, type, status, own}; own: the
 	 *         post has values of its own for it.
 	 */
-	public static function usage(): array {
+	public static function usage( array $known = array() ): array {
 		$refs  = array(); // Post id => { component id => own }.
-		$maps  = array();
+		$maps  = array_column( $known, 'map', 'id' );
 		$posts = ContentSearch::posts(
 			array( '"globalModule"', 'global_module=' ),
 			static function ( string $content, int $post_id ) use ( &$refs, &$maps ) {
@@ -476,6 +491,21 @@ final class Components {
 	}
 
 	/**
+	 * Refuse content that shows a component for the first time, when the user may not use the Divi
+	 * Library.
+	 *
+	 * @param string $content New content.
+	 * @param string $before  Content it replaces.
+	 * @return void
+	 * @throws ToolError divi_not_active, forbidden.
+	 */
+	public static function check_new( string $content, string $before = '' ): void {
+		if ( array_diff( array_column( self::references( $content ), 'id' ), array_column( self::references( $before ), 'id' ) ) ) {
+			self::check_can_use();
+		}
+	}
+
+	/**
 	 * Refuse users who may not change the original of a component.
 	 *
 	 * @return void
@@ -528,26 +558,50 @@ final class Components {
 			'post_content' => '<!-- wp:divi/placeholder -->' . $markup . '<!-- /wp:divi/placeholder -->',
 			'meta_input'   => $meta,
 		);
-		$id   = PostContentWriter::without_kses(
-			static function () use ( $post ) {
-				return wp_insert_post( wp_slash( $post ), true );
+		$id   = 0;
+		// A plugin can fail before wp_insert_post() returns the id; our first meta value tells it.
+		$note = static function ( $check, $post_id, $key ) use ( &$id ) {
+			if ( ! $id && '_et_pb_use_builder' === $key ) {
+				$id = (int) $post_id;
 			}
-		);
-		if ( is_wp_error( $id ) || ! $id ) {
-			throw new ToolError( 'Could not create the component: ' . ( is_wp_error( $id ) ? $id->get_error_message() : 'unknown error' ), 'create_failed' );
-		}
-		foreach ( array(
-			'scope'        => 'global',
-			'layout_type'  => $type,
-			'module_width' => $width,
-		) as $taxonomy => $term ) {
-			$set = wp_set_object_terms( $id, $term, $taxonomy );
-			if ( is_wp_error( $set ) ) {
+			return $check;
+		};
+		add_filter( 'update_post_metadata', $note, PHP_INT_MIN, 3 );
+		try {
+			$done = PostContentWriter::without_kses(
+				static function () use ( $post ) {
+					return wp_insert_post( wp_slash( $post ), true );
+				}
+			);
+			remove_filter( 'update_post_metadata', $note, PHP_INT_MIN );
+			self::refuse_error( $done ? $done : new \WP_Error( 'unknown', 'unknown error' ) );
+			$id = (int) $done;
+			foreach ( array(
+				'scope'        => 'global',
+				'layout_type'  => $type,
+				'module_width' => $width,
+			) as $taxonomy => $term ) {
+				self::refuse_error( wp_set_object_terms( $id, $term, $taxonomy ) );
+			}
+		} catch ( \Throwable $e ) {
+			remove_filter( 'update_post_metadata', $note, PHP_INT_MIN );
+			if ( $id ) {
 				wp_delete_post( $id, true );
-				throw new ToolError( 'Could not create the component: ' . $set->get_error_message(), 'create_failed' );
 			}
+			throw new ToolError( 'Could not create the component: ' . $e->getMessage(), 'create_failed' );
 		}
-		return (int) $id;
+		return $id;
+	}
+
+	/**
+	 * @param mixed $result Result of a WordPress function.
+	 * @return void
+	 * @throws \RuntimeException When it is an error.
+	 */
+	private static function refuse_error( $result ): void {
+		if ( is_wp_error( $result ) ) {
+			throw new \RuntimeException( $result->get_error_message() );
+		}
 	}
 
 	private static function check_role( string $permission, string $what ): void {
